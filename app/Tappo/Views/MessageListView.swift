@@ -268,8 +268,19 @@ struct MessageListView: NSViewRepresentable {
                     scroll.reflectScrolledClipView(clip)
                     if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) {
                         cell.wantsLayer = true
-                        cell.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { cell.layer?.backgroundColor = nil }
+                        // Fades in quickly, stays, fades out softly: never a hard on/off.
+                        let on = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
+                        let off = NSColor.controlAccentColor.withAlphaComponent(0).cgColor
+                        let flash = CAKeyframeAnimation(keyPath: "backgroundColor")
+                        flash.values = [off, on, on, off]
+                        flash.keyTimes = [0, 0.09, 0.66, 1]   // 0.15 s in, held, 0.55 s out
+                        flash.duration = 1.65
+                        flash.timingFunctions = [CAMediaTimingFunction(name: .easeOut),
+                                                 CAMediaTimingFunction(name: .linear),
+                                                 CAMediaTimingFunction(name: .easeInEaseOut)]
+                        cell.layer?.removeAnimation(forKey: "flash")
+                        cell.layer?.backgroundColor = nil
+                        cell.layer?.add(flash, forKey: "flash")
                     }
                 }
             }
