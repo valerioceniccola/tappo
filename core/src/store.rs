@@ -904,6 +904,21 @@ impl Store {
 
     /// One page of a chat, oldest first, ending just before `before_ts`.
     pub fn messages(&self, chat_id: &str, before_ts: Option<i64>, limit: u32) -> rusqlite::Result<Vec<ChatMessage>> {
+        self.messages_where(chat_id, before_ts, limit, "")
+    }
+
+    /// The newest messages of the given kinds (shared media, documents),
+    /// not deleted, newest first.
+    pub fn messages_of_kinds(&self, chat_id: &str, kinds: &[MessageKind], limit: u32) -> rusqlite::Result<Vec<ChatMessage>> {
+        let list: Vec<String> = kinds.iter().map(|k| (*k as i64).to_string()).collect();
+        if list.is_empty() {
+            return Ok(Vec::new());
+        }
+        let filter = format!(" AND m.deleted = 0 AND m.kind IN ({})", list.join(","));
+        self.messages_where(chat_id, None, limit, &filter)
+    }
+
+    fn messages_where(&self, chat_id: &str, before_ts: Option<i64>, limit: u32, filter: &str) -> rusqlite::Result<Vec<ChatMessage>> {
         let sql = format!(
             "SELECT m.id,
                     COALESCE((SELECT a.canonical FROM aliases a WHERE a.alias = m.sender_id), m.sender_id),
@@ -929,10 +944,11 @@ impl Store {
                                         m2.reply_sender_id) AS canonical
                         FROM messages m2 WHERE m2.chat_id = ?1 AND m2.reply_sender_id IS NOT NULL) rs
                     ON rs.chat_id = m.chat_id AND rs.id = m.id
-             WHERE m.chat_id = ?1 AND m.ts < ?2
+             WHERE m.chat_id = ?1 AND m.ts < ?2{}
              ORDER BY m.ts DESC LIMIT ?3",
             name_sql("m.sender_id"),
-            name_sql("COALESCE(q.sender_id, rs.canonical)")
+            name_sql("COALESCE(q.sender_id, rs.canonical)"),
+            filter
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(

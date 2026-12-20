@@ -887,6 +887,67 @@ impl TappoCore {
 
     /// A group's members, named as in the chat list ("Tu" for us), named
     /// ones first. Blocks on the network the first time: background thread.
+    /// Messages of these kinds in the chat, newest first: the details
+    /// panel's shared media and documents.
+    pub fn media_messages(&self, chat_id: String, kinds: Vec<MessageKind>, limit: u32) -> Result<Vec<ChatMessage>, CoreError> {
+        let mut page = self.inner.store.lock().unwrap().messages_of_kinds(&chat_id, &kinds, limit)?;
+        for m in &mut page {
+            if let Some(info) = &mut m.media {
+                let ext = media::extension(info.mimetype.as_deref(), info.file_name.as_deref());
+                let path = self.inner.media.path_for(&chat_id, &m.id, &ext);
+                info.cached_path = self.inner.media.lookup(&path).map(|p| p.to_string_lossy().into_owned());
+            }
+        }
+        Ok(page)
+    }
+
+    /// Subject, description and members (admins marked) of a group, asked
+    /// of WhatsApp: only reads.
+    pub fn group_info(&self, chat_id: String) -> Result<GroupInfo, CoreError> {
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        let meta = self
+            .rt
+            .block_on(client.groups().fetch_metadata(&jid))
+            .map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+        let own: Vec<String> = [client.pn(), client.lid()]
+            .into_iter()
+            .flatten()
+            .map(|j| j.to_non_ad_string())
+            .collect();
+        let store = self.inner.store.lock().unwrap();
+        let mut members = Vec::new();
+        for p in &meta.participants {
+            let ids: Vec<String> = [Some(&p.jid), p.phone_number.as_ref(), p.lid.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|j| j.to_non_ad_string())
+                .collect();
+            let is_me = ids.iter().any(|id| own.contains(id));
+            let pn = ids.iter().find(|id| id.ends_with("@s.whatsapp.net")).cloned();
+            let id = pn.clone().unwrap_or_else(|| ids[0].clone());
+            let name = if is_me {
+                "Tu".to_string()
+            } else if let Some(name) = ids.iter().find_map(|id| store.display_name(&store.canonical(id))) {
+                name
+            } else if let Some(pn) = &pn {
+                format!("+{}", pn.split('@').next().unwrap_or_default())
+            } else {
+                "Partecipante".to_string()
+            };
+            let is_admin = p.is_admin();
+            members.push(GroupMember { id, name, is_me, is_admin });
+        }
+        // Me first, then admins, then by name; numbers after names.
+        members.sort_by_key(|m| (!m.is_me, !m.is_admin, m.name.starts_with('+'), m.name.to_lowercase()));
+        Ok(GroupInfo {
+            subject: meta.subject.clone(),
+            description: meta.description.clone(),
+            created_at: meta.creation_time.map(|t| t as i64),
+            members,
+        })
+    }
+
     pub fn group_members(&self, chat_id: String) -> Result<Vec<String>, CoreError> {
         let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
         let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;

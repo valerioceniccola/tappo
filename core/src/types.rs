@@ -315,3 +315,21 @@ pub struct StarredMessage {
     pub sender_name: Option<String>,
     pub from_me: bool,
 }
+
+/// What the details panel shows of a group.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct GroupInfo {
+    pub subject: Option<String>,
+    pub description: Option<String>,
+    /// Unix seconds.
+    pub created_at: Option<i64>,
+    pub members: Vec<GroupMember>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct GroupMember {
+    pub id: String,
+    pub name: String,
+    pub is_me: bool,
+    pub is_admin: bool,
+}

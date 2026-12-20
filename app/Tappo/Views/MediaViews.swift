@@ -660,7 +660,7 @@ struct AudioMessageView: View {
                                 .offset(x: isCurrent && center.isPlaying ? 0 : 1.5)
                         }
                     }
-                    .frame(width: 34, height: 34)
+                    .frame(width: 36, height: 36)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isCurrent && center.isPlaying ? "Pausa" : "Riproduci")
@@ -694,7 +694,9 @@ struct AudioMessageView: View {
                 Text("Non disponibile, premi ▶ per riprovare").font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .frame(width: 236)
+        // As wide as play and waveform: a wider fixed frame centered them,
+        // leaving empty room on both sides of the bubble.
+        .fixedSize()
         .onHover { hovering = $0 }
     }
 
