@@ -83,6 +83,7 @@ struct ChatInfoView: View {
             .frame(maxWidth: .infinity)
         }
         .ignoresSafeArea(edges: .top)
+        .modifier(NoTopEdgeEffect())
         }
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .task(id: chat.id) { await load() }
@@ -324,5 +325,17 @@ private struct Thumbnail: View {
 private extension Int64 {
     var formattedDay: String {
         Date(timeIntervalSince1970: TimeInterval(self)).formatted(.dateTime.day().month(.abbreviated).year(.twoDigits))
+    }
+}
+
+/// No blurred band of the toolbar's scroll edge effect over the details:
+/// the capsules float on the page, as on the chat.
+private struct NoTopEdgeEffect: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content
+        }
     }
 }

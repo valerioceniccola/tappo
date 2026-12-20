@@ -17,6 +17,19 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 480)
+        // No band of its own under the title bar: the glass capsules float
+        // on the chat and on the details, as in Telegram.
+        .modifier(HiddenToolbarBackground())
+    }
+}
+
+private struct HiddenToolbarBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            content
+        }
     }
 }
 
