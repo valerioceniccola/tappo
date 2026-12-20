@@ -69,7 +69,9 @@ struct MessageBubble: View {
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
             if message.fromMe { hoverActions }
-            VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -10) {
+            // The reactions hang under the bubble's left corner, 4 pt over
+            // its edge, away from the time and ticks at the bottom right.
+            VStack(alignment: .leading, spacing: -4) {
                 bubble.background(PopoverAnchor(box: bubbleAnchor))
                 if !message.reactions.isEmpty {
                     ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
@@ -113,8 +115,8 @@ struct MessageBubble: View {
         ZStack {
             Color.clear.frame(width: 88, height: 1)
             if (hovering || pickerShown || previewHover) && !message.deleted {
-                // Only reply: react and forward are in the right-click menu.
-                replyButton
+                // React, then reply: forward is in the right-click menu.
+                HStack(spacing: 4) { reactButton; replyButton }
                 .transition(.opacity)
             }
         }

@@ -350,13 +350,13 @@ enum NativeBubble {
         l.height = l.bubble.maxY
         if !m.reactions.isEmpty {
             let s = self.size(reactionsText(m.reactions), width: .greatestFiniteMagnitude, lines: 1)
-            // Even padding around the emoji; half the capsule over the
-            // bubble's bottom edge, 10 pt in from its side, and the room
-            // it sticks out kept under it.
+            // Even padding around the emoji. Under the bubble, only 4 pt
+            // over its edge, and on the left: the time and ticks sit at
+            // the bottom right and stay visible. The room below is kept so
+            // it doesn't touch the next message.
             let w = s.width + 12, h = s.height + 6
-            let rx = m.fromMe ? l.bubble.maxX - 10 - w : l.bubble.minX + 10
-            l.reactions = NSRect(x: rx, y: l.bubble.maxY - h / 2, width: w, height: h)
-            l.height = l.bubble.maxY + h / 2 + 4
+            l.reactions = NSRect(x: l.bubble.minX + 10, y: l.bubble.maxY - 4, width: w, height: h)
+            l.height = l.bubble.maxY - 4 + h + 3
         }
         let groupMid = (l.bubble.minY + (l.reactions?.maxY ?? l.bubble.maxY)) / 2
         let ax = m.fromMe ? l.bubble.minX - 6 - hoverWidth : l.bubble.maxX + 6
@@ -771,11 +771,10 @@ struct HoverActionsView: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            // Only reply, as Valerio asked: react and forward stay in the
+            // React, then reply, as Valerio asked: forward stays in the
             // right-click menu.
-            reply
+            react; reply
         }
-
         .frame(width: NativeBubble.hoverWidth, alignment: message.fromMe ? .trailing : .leading)
         .onChange(of: pickerShown) {
             if !pickerShown { fullPicker = false }
