@@ -246,10 +246,13 @@ struct MessageListView: NSViewRepresentable {
         }
 
         private func scrollToRow(_ row: Int) {
-            guard let table, let scroll else { return }
-            table.layoutSubtreeIfNeeded()
+            guard let table, let scroll, !rows.isEmpty else { return }
+            // As in scrollToBottom: geometry from the heights alone, so no
+            // cell is laid out at the old position first.
             let clip = scroll.contentView
-            let y = min(table.rect(ofRow: row).minY - 8, table.frame.height - clip.bounds.height + scroll.contentInsets.bottom)
+            let contentHeight = table.rect(ofRow: rows.count - 1).maxY
+            if table.frame.height < contentHeight { table.setFrameSize(NSSize(width: table.frame.width, height: contentHeight)) }
+            let y = min(table.rect(ofRow: row).minY - 8, contentHeight - clip.bounds.height + scroll.contentInsets.bottom)
             clip.scroll(to: NSPoint(x: 0, y: max(y, -scroll.contentInsets.top)))
             scroll.reflectScrolledClipView(clip)
             setBottom(clip.bounds.maxY >= table.frame.height - 24)

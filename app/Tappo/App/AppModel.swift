@@ -199,7 +199,7 @@ final class AppModel {
 
     var benchStart: CFAbsoluteTime = 0
     private func benchSwitch(_ n: Int) {
-        guard n < 20, !chats.isEmpty else { return }
+        guard n < max(20, UserDefaults.standard.integer(forKey: "TappoBenchCount")), !chats.isEmpty else { return }
         let start = CFAbsoluteTimeGetCurrent()
         Bench.start = start
         // Each time the main thread is about to sleep: the last such moment
@@ -265,6 +265,9 @@ final class AppModel {
 
     func reloadChats() {
         guard let core else { return }
+        #if DEBUG
+        Bench.count("chats")
+        #endif
         let query = searchText.trimmingCharacters(in: .whitespaces)
         let list: [ChatSummary]
         if !query.isEmpty {
@@ -522,6 +525,9 @@ final class AppModel {
     }
 
     fileprivate func messagesChanged(_ chatId: String) {
+        #if DEBUG
+        Bench.count("msgs")
+        #endif
         messageRevisions[chatId, default: 0] += 1
         if chatId == selectedChatId { markRead(chatId) }
     }
