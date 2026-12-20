@@ -260,19 +260,34 @@ pub fn details(message: &wa::Message) -> (Option<MediaInfo>, Option<LinkPreview>
             is_animated_sticker: s.is_animated == Some(true),
             ..Default::default()
         }) };
-    let link = m.extended_text_message.as_option().and_then(|e| {
-        let url = e.matched_text.clone().filter(|u| !u.is_empty())?;
-        if e.title.as_deref().unwrap_or_default().is_empty() && e.description.as_deref().unwrap_or_default().is_empty() {
-            return None;
-        }
-        Some(LinkPreview {
-            url,
-            title: e.title.clone().filter(|t| !t.is_empty()),
-            description: e.description.clone().filter(|t| !t.is_empty()),
-            thumbnail: non_empty(&e.jpeg_thumbnail),
+    let link = m
+        .extended_text_message
+        .as_option()
+        .and_then(|e| {
+            let url = e.matched_text.clone().filter(|u| !u.is_empty())?;
+            Some(LinkPreview {
+                url,
+                title: e.title.clone().filter(|t| !t.is_empty()),
+                description: e.description.clone().filter(|t| !t.is_empty()),
+                thumbnail: non_empty(&e.jpeg_thumbnail),
+            })
         })
-    });
+        .or_else(|| {
+            // No preview from the sender's phone: a card with just the site.
+            // Nothing is fetched from the web.
+            let text = m.conversation.as_deref().or(m.extended_text_message.as_option().and_then(|e| e.text.as_deref()))?;
+            first_url(text).map(|url| LinkPreview { url, title: None, description: None, thumbnail: None })
+        });
     (media, link)
+}
+
+/// The first web address in a text, without trailing punctuation.
+pub fn first_url(text: &str) -> Option<String> {
+    let start = text.find("https://").or_else(|| text.find("http://"))?;
+    let rest = &text[start..];
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let url = rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'', '»']);
+    (url.len() > "https://".len()).then(|| url.to_string())
 }
 
 pub fn document(m: &wa::Message) -> Option<&wa::message::DocumentMessage> {
@@ -381,6 +396,14 @@ fn contact_card(display: Option<&str>, vcard: Option<&str>) -> ContactCard {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn first_urls() {
+        assert_eq!(super::first_url("guarda https://example.com/a?b=1."), Some("https://example.com/a?b=1".into()));
+        assert_eq!(super::first_url("(http://x.it)"), Some("http://x.it".into()));
+        assert_eq!(super::first_url("niente link"), None);
+        assert_eq!(super::first_url("https://"), None);
+    }
+
     #[test]
     fn contact_cards_and_locations() {
         let card = contact_card(None, Some("BEGIN:VCARD\nVERSION:3.0\nFN:Mario Rossi\nitem1.TEL;waid=393331234567:+39 333 123 4567\nTEL;TYPE=HOME:06 1234\nEND:VCARD"));

@@ -376,15 +376,18 @@ struct LinkPreviewCard: View {
                     .aspectRatio(contentMode: .fill)
                     .frame(width: 56, height: 56)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else if preview.title == nil {
+                Image(systemName: "link").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    .padding(.top, 1)
             }
             VStack(alignment: .leading, spacing: 2) {
-                if let title = preview.title {
-                    Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
-                }
+                Text(preview.title ?? domain).font(.system(size: 12, weight: .semibold)).lineLimit(2)
                 if let description = preview.description {
                     Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
-                Text(domain).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                if preview.title != nil {
+                    Text(domain).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                }
             }
         }
         .padding(6)
@@ -402,7 +405,8 @@ struct LinkPreviewCard: View {
     }
 
     private var domain: String {
-        url?.host() ?? preview.url
+        guard let host = url?.host() else { return preview.url }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }
 
