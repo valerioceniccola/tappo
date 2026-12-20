@@ -41,7 +41,15 @@ struct MessageBubble: View {
         .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
         .padding(.top, showSender ? 6 : 0)
         .padding(.bottom, message.reactions.isEmpty ? 0 : 4)
-        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
+        .onHover { inside in
+            if inside { NotificationCenter.default.post(name: .bubbleHover, object: message.id) }
+            withAnimation(.easeOut(duration: 0.12)) { hovering = inside }
+        }
+        // One bubble at a time: scrolling moves bubbles under a still mouse
+        // and they never hear that it left.
+        .onReceive(NotificationCenter.default.publisher(for: .bubbleHover)) { note in
+            if hovering, note.object as? String != message.id, !pickerShown { hovering = false }
+        }
         .contextMenu {
             if !message.deleted {
                 Menu("Reagisci") {
@@ -100,9 +108,8 @@ struct MessageBubble: View {
         ZStack {
             Color.clear.frame(width: 88, height: 1)
             if (hovering || pickerShown || previewHover) && !message.deleted {
-                HStack(spacing: 4) {
-                    if message.fromMe { replyButton; reactButton } else { reactButton; replyButton }
-                }
+                // Only reply: react and forward are in the right-click menu.
+                replyButton
                 .transition(.opacity)
             }
         }

@@ -483,6 +483,7 @@ final class NativeTextCell: NSTableCellView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        NotificationCenter.default.post(name: .bubbleHover, object: message?.id)
         if let other = Self.hovered, other !== self, !other.pickerOpen { other.removeActions() }
         guard actions == nil, let m = message, let c = context else { return }
         Self.hovered = self
@@ -759,8 +760,9 @@ struct HoverActionsView: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            // Forward stays in the right-click menu.
-            if message.fromMe { reply; react } else { react; reply }
+            // Only reply, as Valerio asked: react and forward stay in the
+            // right-click menu.
+            reply
         }
 
         .frame(width: NativeBubble.hoverWidth, alignment: message.fromMe ? .trailing : .leading)
@@ -903,4 +905,10 @@ private final class PillBackground: NSView {
             NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
         }
     }
+}
+
+extension Notification.Name {
+    /// A bubble is now under the mouse (object: its message id), or the
+    /// list scrolled (nil): any other bubble drops its buttons.
+    static let bubbleHover = Notification.Name("TappoBubbleHover")
 }
