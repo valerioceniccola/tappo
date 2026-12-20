@@ -1,0 +1,193 @@
+//! Turns WhatsApp protobuf messages into what the UI shows.
+
+use whatsapp_rust::prelude::*;
+
+use crate::types::MessageKind;
+
+pub const DELETED_PREVIEW: &str = "🚫 Messaggio eliminato";
+
+/// What a message is, after unwrapping ephemeral/view-once envelopes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Parsed {
+    Content(Content),
+    /// An edit of an earlier message.
+    Edit { target_id: String, content: Content },
+    /// "Delete for everyone".
+    Revoke { target_id: String },
+    Reaction { target_id: String, emoji: String },
+    /// Protocol traffic with nothing to show (key shares, sync notices…).
+    Ignore,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Content {
+    pub kind: MessageKind,
+    pub text: Option<String>,
+    pub reply_to_id: Option<String>,
+    pub reply_preview: Option<String>,
+}
+
+pub fn parse(message: &wa::Message) -> Parsed {
+    let base = message.get_base_message();
+
+    if let Some(p) = base.protocol_message.as_option() {
+        let target_id = p.key.as_option().and_then(|k| k.id.clone()).unwrap_or_default();
+        use wa::message::protocol_message::Type;
+        return match p.r#type {
+            Some(Type::REVOKE) if !target_id.is_empty() => Parsed::Revoke { target_id },
+            Some(Type::MESSAGE_EDIT) if !target_id.is_empty() => match p.edited_message.as_option() {
+                Some(edited) => Parsed::Edit { target_id, content: content(edited) },
+                None => Parsed::Ignore,
+            },
+            _ => Parsed::Ignore,
+        };
+    }
+    if let Some(r) = base.reaction_message.as_option() {
+        let target_id = r.key.as_option().and_then(|k| k.id.clone()).unwrap_or_default();
+        if target_id.is_empty() {
+            return Parsed::Ignore;
+        }
+        return Parsed::Reaction { target_id, emoji: r.text.clone().unwrap_or_default() };
+    }
+    let c = content(base);
+    if c.kind == MessageKind::Other && c.text.is_none() && !has_visible_payload(base) {
+        return Parsed::Ignore;
+    }
+    Parsed::Content(c)
+}
+
+fn has_visible_payload(m: &wa::Message) -> bool {
+    m.group_invite_message.is_set()
+        || m.live_location_message.is_set()
+        || m.event_message.is_set()
+        || m.ptv_message.is_set()
+        || m.album_message.is_set()
+}
+
+fn content(message: &wa::Message) -> Content {
+    let m = message.get_base_message();
+    let mut c = Content::default();
+
+    if let Some(text) = m.text_content() {
+        c.kind = MessageKind::Text;
+        c.text = Some(text.to_string());
+    } else if let Some(img) = m.image_message.as_option() {
+        c.kind = MessageKind::Image;
+        c.text = img.caption.clone();
+    } else if let Some(v) = m.video_message.as_option() {
+        c.kind = MessageKind::Video;
+        c.text = v.caption.clone();
+    } else if m.ptv_message.is_set() {
+        c.kind = MessageKind::Video;
+    } else if let Some(a) = m.audio_message.as_option() {
+        c.kind = if a.ptt == Some(true) { MessageKind::Voice } else { MessageKind::Audio };
+    } else if let Some(d) = m.document_message.as_option() {
+        c.kind = MessageKind::Document;
+        c.text = d.caption.clone().or_else(|| d.file_name.clone());
+    } else if let Some(d) = m
+        .document_with_caption_message
+        .as_option()
+        .and_then(|f| f.message.as_option())
+        .and_then(|inner| inner.document_message.as_option())
+    {
+        c.kind = MessageKind::Document;
+        c.text = d.caption.clone().or_else(|| d.file_name.clone());
+    } else if m.sticker_message.is_set() || m.lottie_sticker_message.is_set() {
+        c.kind = MessageKind::Sticker;
+    } else if let Some(l) = m.location_message.as_option() {
+        c.kind = MessageKind::Location;
+        c.text = l.name.clone().or_else(|| l.address.clone());
+    } else if m.live_location_message.is_set() {
+        c.kind = MessageKind::Location;
+        c.text = Some("Posizione in tempo reale".into());
+    } else if let Some(ct) = m.contact_message.as_option() {
+        c.kind = MessageKind::Contact;
+        c.text = ct.display_name.clone();
+    } else if m.contacts_array_message.is_set() {
+        c.kind = MessageKind::Contact;
+    } else if let Some(p) = m
+        .poll_creation_message
+        .as_option()
+        .or(m.poll_creation_message_v2.as_option())
+        .or(m.poll_creation_message_v3.as_option())
+    {
+        c.kind = MessageKind::Poll;
+        c.text = p.name.clone();
+    } else {
+        c.kind = MessageKind::Other;
+    }
+
+    if let Some(ctx) = m.context_info()
+        && let Some(stanza_id) = &ctx.stanza_id
+        && let Some(quoted) = ctx.quoted_message.as_option()
+    {
+        c.reply_to_id = Some(stanza_id.clone());
+        let q = content(quoted);
+        c.reply_preview = Some(preview_text(q.kind, q.text.as_deref()));
+    }
+    c
+}
+
+/// One line for the chat list and reply bubbles.
+pub fn preview_text(kind: MessageKind, text: Option<&str>) -> String {
+    let label = match kind {
+        MessageKind::Text => return first_line(text.unwrap_or_default()),
+        MessageKind::Image => "📷 Foto",
+        MessageKind::Video => "🎥 Video",
+        MessageKind::Audio => "🎵 Audio",
+        MessageKind::Voice => "🎤 Messaggio vocale",
+        MessageKind::Document => "📄 Documento",
+        MessageKind::Sticker => "Sticker",
+        MessageKind::Location => "📍 Posizione",
+        MessageKind::Contact => "👤 Contatto",
+        MessageKind::Poll => "📊 Sondaggio",
+        MessageKind::Other => "Messaggio non supportato",
+    };
+    match text.map(first_line).filter(|t| !t.is_empty()) {
+        Some(t) if kind == MessageKind::Document => format!("📄 {t}"),
+        Some(t) => format!("{label} · {t}"),
+        None => label.to_string(),
+    }
+}
+
+fn first_line(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default().trim();
+    if line.chars().count() > 120 {
+        line.chars().take(120).collect::<String>() + "…"
+    } else {
+        line.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text() {
+        let p = parse(&wa::Message::text("ciao"));
+        assert_eq!(
+            p,
+            Parsed::Content(Content { kind: MessageKind::Text, text: Some("ciao".into()), ..Default::default() })
+        );
+    }
+
+    #[test]
+    fn reply_keeps_quoted_preview() {
+        let quoted = wa::Message::text("domanda?");
+        let ctx = whatsapp_rust::wacore::proto_helpers::build_quote_context("ID1", "1@s.whatsapp.net", &quoted);
+        let reply = wa::Message::text_with_context("risposta", ctx);
+        let Parsed::Content(c) = parse(&reply) else { panic!() };
+        assert_eq!(c.text.as_deref(), Some("risposta"));
+        assert_eq!(c.reply_to_id.as_deref(), Some("ID1"));
+        assert_eq!(c.reply_preview.as_deref(), Some("domanda?"));
+    }
+
+    #[test]
+    fn previews() {
+        assert_eq!(preview_text(MessageKind::Image, None), "📷 Foto");
+        assert_eq!(preview_text(MessageKind::Image, Some("mare")), "📷 Foto · mare");
+        assert_eq!(preview_text(MessageKind::Document, Some("fattura.pdf")), "📄 fattura.pdf");
+        assert_eq!(preview_text(MessageKind::Text, Some("riga 1\nriga 2")), "riga 1");
+    }
+}

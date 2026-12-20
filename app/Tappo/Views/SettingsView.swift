@@ -1,0 +1,110 @@
+import SwiftUI
+
+struct SettingsView: View {
+    var body: some View {
+        TabView {
+            GeneralSettings().tabItem { Label("Generale", systemImage: "gearshape") }
+            NotificationSettings().tabItem { Label("Notifiche", systemImage: "bell") }
+            StorageSettings().tabItem { Label("Archivio", systemImage: "internaldrive") }
+            AccountSettings().tabItem { Label("Account", systemImage: "person.crop.circle") }
+        }
+        .frame(width: 480)
+        .scenePadding()
+    }
+}
+
+private struct GeneralSettings: View {
+    @AppStorage(Prefs.theme) private var theme = AppTheme.dark
+    @AppStorage(Prefs.textSize) private var textSize = 13.0
+
+    var body: some View {
+        Form {
+            Picker("Tema", selection: $theme) {
+                ForEach(AppTheme.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            LabeledContent("Dimensione testo") {
+                HStack {
+                    Slider(value: $textSize, in: 11...18, step: 1)
+                    Text("\(Int(textSize)) pt").monospacedDigit().frame(width: 40)
+                }
+            }
+            Text("Invio manda il messaggio, Opzione-Invio va a capo.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct NotificationSettings: View {
+    @AppStorage(Prefs.notifications) private var enabled = true
+    @AppStorage(Prefs.notificationPreview) private var preview = true
+    @AppStorage(Prefs.notificationSound) private var sound = true
+
+    var body: some View {
+        Form {
+            Toggle("Mostra notifiche per i nuovi messaggi", isOn: $enabled)
+            Toggle("Mostra l'anteprima del testo", isOn: $preview).disabled(!enabled)
+            Toggle("Suono", isOn: $sound).disabled(!enabled)
+            Text("Le chat silenziate sul telefono non mandano notifiche.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct StorageSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var memory: UInt64 = 0
+    @State private var disk: UInt64 = 0
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Form {
+            LabeledContent("Memoria in uso", value: format(memory))
+            LabeledContent("Spazio su disco", value: format(disk))
+            Text("I messaggi restano nel database su disco: in memoria c'è solo la chat aperta.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .onAppear(perform: refresh)
+        .onReceive(timer) { _ in refresh() }
+    }
+
+    private func refresh() {
+        memory = memoryFootprint()
+        disk = model.core?.storageBytes() ?? 0
+    }
+
+    private func format(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .memory)
+    }
+}
+
+private struct AccountSettings: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirming = false
+
+    var body: some View {
+        Form {
+            LabeledContent("Stato", value: stateText)
+            Button("Scollega questo Mac…", role: .destructive) { confirming = true }
+                .disabled(model.connection == .waitingForPairing || model.connection == .loggedOut)
+                .confirmationDialog("Scollegare Tappo da WhatsApp?", isPresented: $confirming) {
+                    Button("Scollega ed elimina i messaggi", role: .destructive) { model.logout() }
+                } message: {
+                    Text("Tutti i messaggi salvati su questo Mac verranno eliminati. Sul telefono restano.")
+                }
+        }
+    }
+
+    private var stateText: String {
+        switch model.connection {
+        case .connected: "Connesso"
+        case .connecting: "Connessione in corso"
+        case .disconnected: "Non connesso"
+        case .waitingForPairing: "Da collegare"
+        case .loggedOut: "Scollegato"
+        }
+    }
+}

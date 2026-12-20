@@ -1,0 +1,68 @@
+import AppKit
+import SwiftUI
+
+enum Prefs {
+    static let theme = "theme"
+    static let notifications = "notifications.enabled"
+    static let notificationPreview = "notifications.preview"
+    static let notificationSound = "notifications.sound"
+    static let textSize = "chat.textSize"
+}
+
+enum AppTheme: String, CaseIterable, Identifiable {
+    case system = "Sistema"
+    case light = "Chiaro"
+    case dark = "Scuro"
+
+    var id: String { rawValue }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
+
+/// Colors from the mockup: charcoal list, near-black conversation, dark green
+/// for own messages, an accent green lightened enough to read on dark.
+enum Palette {
+    static let accent = Color(light: .init(red: 0.05, green: 0.50, blue: 0.36),
+                              dark: .init(red: 0.33, green: 0.80, blue: 0.58))
+    static let outgoing = Color(light: .init(red: 0.85, green: 0.96, blue: 0.88),
+                                dark: .init(red: 0.08, green: 0.33, blue: 0.25))
+    static let incoming = Color(light: .white,
+                                dark: .init(red: 0.17, green: 0.18, blue: 0.19))
+    static let conversationBackground = Color(light: .init(red: 0.94, green: 0.93, blue: 0.91),
+                                              dark: .init(red: 0.07, green: 0.07, blue: 0.08))
+    static let readTicks = Color(light: .init(red: 0.10, green: 0.55, blue: 0.85),
+                                 dark: .init(red: 0.45, green: 0.75, blue: 1.0))
+
+    /// A stable, muted color per contact, for avatars and group sender names.
+    static func tint(for id: String) -> Color {
+        let hues: [Double] = [0.0, 0.08, 0.15, 0.33, 0.47, 0.55, 0.62, 0.72, 0.83, 0.92]
+        let hash = id.unicodeScalars.reduce(UInt32(5381)) { ($0 &<< 5) &+ $0 &+ $1.value }
+        return Color(hue: hues[Int(hash % UInt32(hues.count))], saturation: 0.45, brightness: 0.75)
+    }
+}
+
+extension Color {
+    init(light: NSColor, dark: NSColor) {
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
+}
+
+/// Resident memory of this process, as Activity Monitor's "Memory" column.
+func memoryFootprint() -> UInt64 {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    return result == KERN_SUCCESS ? info.phys_footprint : 0
+}

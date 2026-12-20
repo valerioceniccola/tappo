@@ -1,0 +1,639 @@
+//! The WhatsApp connection and the glue between events, the store and the app.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use whatsapp_rust::prelude::*;
+use whatsapp_rust::wacore_binary::jid::JidExt;
+use whatsapp_rust::types::events::*;
+use whatsapp_rust::waproto::prelude::protobuf_codec;
+
+use crate::convert::{self, Parsed};
+use crate::store::{ChatMeta, NewMessage, Store};
+use crate::types::*;
+
+const SESSION_DB: &str = "session.db";
+const MESSAGES_DB: &str = "tappo.db";
+
+#[derive(uniffi::Object)]
+pub struct TappoCore {
+    rt: tokio::runtime::Runtime,
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    data_dir: PathBuf,
+    store: Mutex<Store>,
+    listener: Arc<dyn CoreListener>,
+    client: Mutex<Option<Arc<Client>>>,
+    bot: Mutex<Option<BotHandle>>,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+#[uniffi::export]
+impl TappoCore {
+    /// Opens (or creates) the local data in `data_dir`. Call `start()` to connect.
+    #[uniffi::constructor]
+    pub fn new(data_dir: String, listener: Arc<dyn CoreListener>) -> Result<Arc<Self>, CoreError> {
+        let data_dir = PathBuf::from(data_dir);
+        std::fs::create_dir_all(&data_dir).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let store = Store::open(&data_dir.join(MESSAGES_DB))?;
+        // Two worker threads are plenty for one account and keep memory low.
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("tappo-core")
+            .enable_all()
+            .build()
+            .map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(Arc::new(Self {
+            rt,
+            inner: Arc::new(Inner {
+                data_dir,
+                store: Mutex::new(store),
+                listener,
+                client: Mutex::new(None),
+                bot: Mutex::new(None),
+            }),
+        }))
+    }
+
+    /// Connects to WhatsApp. If the Mac is not linked yet, a QR code arrives
+    /// through `on_qr_code`.
+    pub fn start(&self) {
+        let inner = self.inner.clone();
+        if inner.bot.lock().unwrap().is_some() {
+            return;
+        }
+        inner.listener.on_connection_state(ConnectionState::Connecting);
+        self.rt.spawn(async move {
+            let path = inner.data_dir.join(SESSION_DB);
+            let backend = match SqliteStore::open(path.to_string_lossy().as_ref()).await {
+                Ok(b) => b,
+                Err(e) => {
+                    log(&format!("cannot open session store: {e}"));
+                    inner.listener.on_connection_state(ConnectionState::Disconnected);
+                    return;
+                }
+            };
+            let handler_inner = inner.clone();
+            let bot = Bot::builder()
+                .with_backend(backend)
+                .on_event(move |event, client| {
+                    let inner = handler_inner.clone();
+                    async move { inner.handle_event(event, client).await }
+                })
+                .build()
+                .await;
+            match bot {
+                Ok(bot) => {
+                    *inner.client.lock().unwrap() = Some(bot.client());
+                    *inner.bot.lock().unwrap() = Some(bot.spawn());
+                }
+                Err(e) => {
+                    log(&format!("cannot start client: {e}"));
+                    inner.listener.on_connection_state(ConnectionState::Disconnected);
+                }
+            }
+        });
+    }
+
+    /// Chats, pinned first, then newest first.
+    pub fn chats(&self, archived: bool) -> Result<Vec<ChatSummary>, CoreError> {
+        Ok(self.inner.store.lock().unwrap().chats(archived, None, now())?)
+    }
+
+    pub fn search_chats(&self, query: String) -> Result<Vec<ChatSummary>, CoreError> {
+        let q = query.trim();
+        let store = self.inner.store.lock().unwrap();
+        Ok(store.chats(false, (!q.is_empty()).then_some(q), now())?)
+    }
+
+    pub fn chat(&self, chat_id: String) -> Result<Option<ChatSummary>, CoreError> {
+        Ok(self.inner.store.lock().unwrap().chat(&chat_id, now())?)
+    }
+
+    /// One page of messages, oldest first. Pass the timestamp of the oldest
+    /// message on screen as `before_timestamp` to load the previous page.
+    pub fn messages(&self, chat_id: String, before_timestamp: Option<i64>, limit: u32) -> Result<Vec<ChatMessage>, CoreError> {
+        Ok(self.inner.store.lock().unwrap().messages(&chat_id, before_timestamp, limit)?)
+    }
+
+    /// Sends a text message. It shows up at once as pending and turns into
+    /// sent (or failed) when the server answers.
+    pub fn send_text(&self, chat_id: String, text: String, reply_to_id: Option<String>) -> Result<(), CoreError> {
+        let text = text.trim_end().to_string();
+        if text.is_empty() {
+            return Ok(());
+        }
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+
+        let (message, reply_preview) = {
+            let store = self.inner.store.lock().unwrap();
+            let quoted = reply_to_id
+                .as_deref()
+                .and_then(|id| store.raw_message(&chat_id, id).ok().flatten())
+                .and_then(|(raw, sender)| Some((protobuf_codec::message_decode(&raw).ok()?, sender)));
+            match (&reply_to_id, quoted) {
+                (Some(id), Some((quoted, sender))) => {
+                    let preview = match convert::parse(&quoted) {
+                        Parsed::Content(c) => Some(convert::preview_text(c.kind, c.text.as_deref())),
+                        _ => None,
+                    };
+                    let ctx = whatsapp_rust::wacore::proto_helpers::build_quote_context(id.clone(), sender, &quoted);
+                    (wa::Message::text_with_context(text.clone(), ctx), preview)
+                }
+                _ => (wa::Message::text(text.clone()), None),
+            }
+        };
+
+        let temp_id = format!("tappo-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos());
+        let own = client.pn().map(|j| j.to_non_ad_string()).unwrap_or_default();
+        {
+            let store = self.inner.store.lock().unwrap();
+            store.insert_message(
+                &NewMessage {
+                    chat_id: chat_id.clone(),
+                    id: temp_id.clone(),
+                    sender_id: own,
+                    from_me: true,
+                    timestamp: now(),
+                    kind: MessageKind::Text,
+                    text: Some(text),
+                    status: MessageStatus::Pending,
+                    reply_to_id: reply_to_id.filter(|_| reply_preview.is_some()),
+                    reply_preview,
+                    raw: Some(protobuf_codec::message_to_vec(&message)),
+                    ..Default::default()
+                },
+                false,
+            )?;
+        }
+        self.inner.notify_chat(&chat_id);
+
+        let inner = self.inner.clone();
+        self.rt.spawn(async move {
+            let result = client.send_message(jid, message).await;
+            {
+                let store = inner.store.lock().unwrap();
+                match result {
+                    Ok(sent) => {
+                        let _ = store.confirm_sent(&chat_id, &temp_id, &sent.message_id.to_string());
+                    }
+                    Err(e) => {
+                        log(&format!("send failed: {e}"));
+                        let _ = store.set_status(&chat_id, &temp_id, MessageStatus::Failed);
+                    }
+                }
+            }
+            inner.notify_chat(&chat_id);
+        });
+        Ok(())
+    }
+
+    /// Clears the unread badge and sends read receipts (as your privacy
+    /// settings allow).
+    pub fn mark_chat_read(&self, chat_id: String) {
+        let pending = {
+            let store = self.inner.store.lock().unwrap();
+            let unread = store.chat(&chat_id, now()).ok().flatten().map(|c| c.unread_count).unwrap_or(0);
+            let _ = store.mark_read(&chat_id);
+            if unread == 0 {
+                Vec::new()
+            } else {
+                store.latest_incoming(&chat_id, unread.min(50)).unwrap_or_default()
+            }
+        };
+        self.inner.listener.on_chats_changed();
+        let Some(client) = self.inner.client.lock().unwrap().clone() else { return };
+        let Ok(chat) = chat_id.parse::<Jid>() else { return };
+        if pending.is_empty() {
+            return;
+        }
+        self.rt.spawn(async move {
+            let is_group = chat.is_group();
+            if is_group {
+                // Group receipts go per sender.
+                let mut by_sender: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+                for (id, sender) in pending {
+                    by_sender.entry(sender).or_default().push(id);
+                }
+                for (sender, ids) in by_sender {
+                    let Ok(sender) = sender.parse::<Jid>() else { continue };
+                    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                    let _ = client.mark_as_read(&chat, Some(&sender), &ids).await;
+                }
+            } else {
+                let ids: Vec<&str> = pending.iter().map(|(id, _)| id.as_str()).collect();
+                let _ = client.mark_as_read(&chat, None, &ids).await;
+            }
+        });
+    }
+
+    /// Unlinks this Mac and deletes every local message.
+    pub fn logout(&self) {
+        let inner = self.inner.clone();
+        let client = inner.client.lock().unwrap().take();
+        let bot = inner.bot.lock().unwrap().take();
+        self.rt.block_on(async move {
+            if let Some(client) = client {
+                let _ = client.logout().await;
+            }
+            if let Some(bot) = bot {
+                bot.abort();
+            }
+        });
+        inner.wipe();
+        inner.listener.on_connection_state(ConnectionState::LoggedOut);
+        inner.listener.on_chats_changed();
+    }
+
+    /// Bytes on disk used by messages and the session.
+    pub fn storage_bytes(&self) -> u64 {
+        std::fs::read_dir(&self.inner.data_dir)
+            .map(|dir| dir.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
+            .unwrap_or(0)
+    }
+}
+
+impl Inner {
+    fn notify_chat(&self, chat_id: &str) {
+        self.listener.on_messages_changed(chat_id.to_string());
+        self.listener.on_chats_changed();
+    }
+
+    fn wipe(&self) {
+        let _ = self.store.lock().unwrap().clear_all();
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(self.data_dir.join(format!("{SESSION_DB}{suffix}")));
+        }
+    }
+
+    async fn handle_event(self: Arc<Self>, event: Arc<Event>, client: Arc<Client>) {
+        match &*event {
+            Event::PairingQrCode(qr) => {
+                self.listener.on_connection_state(ConnectionState::WaitingForPairing);
+                self.listener.on_qr_code(qr.code.clone());
+            }
+            Event::PairSuccess(_) => self.listener.on_connection_state(ConnectionState::Connecting),
+            Event::Connected(_) => {
+                self.listener.on_connection_state(ConnectionState::Connected);
+                self.load_group_names(&client).await;
+            }
+            Event::Disconnected(_) => self.listener.on_connection_state(ConnectionState::Disconnected),
+            Event::LoggedOut(_) => {
+                self.client.lock().unwrap().take();
+                self.wipe();
+                self.listener.on_connection_state(ConnectionState::LoggedOut);
+                self.listener.on_chats_changed();
+            }
+            Event::Messages(_) => {
+                for m in event.messages() {
+                    self.on_message(m);
+                }
+            }
+            Event::Receipt(r) => self.on_receipt(r),
+            Event::HistorySync(_) => {
+                // Decoding history is CPU work: keep it off the async workers.
+                let inner = self.clone();
+                let event = event.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Event::HistorySync(sync) = &*event {
+                        inner.on_history_sync(sync);
+                    }
+                })
+                .await;
+            }
+            Event::ContactUpdate(c) => {
+                let name = c.action.full_name.clone().or_else(|| c.action.first_name.clone());
+                if let Some(name) = name {
+                    let jid = c.jid.to_non_ad_string();
+                    let store = self.store.lock().unwrap();
+                    let _ = store.set_contact_name(&jid, &name);
+                    if let Some(pn) = &c.action.pn_jid {
+                        let _ = store.add_alias(&jid, pn);
+                        let _ = store.set_contact_name(pn, &name);
+                    }
+                    if let Some(lid) = &c.action.lid_jid {
+                        let _ = store.add_alias(lid, &jid);
+                    }
+                    drop(store);
+                    if !c.from_full_sync {
+                        self.listener.on_chats_changed();
+                    }
+                }
+            }
+            Event::PinUpdate(p) => self.update_chat(&p.jid, |m| m.pinned = p.action.pinned),
+            Event::ArchiveUpdate(a) => self.update_chat(&a.jid, |m| m.archived = a.action.archived),
+            Event::MuteUpdate(u) => self.update_chat(&u.jid, |m| {
+                m.muted_until = Some(if u.action.muted == Some(true) {
+                    u.action.mute_end_timestamp.map(to_secs).unwrap_or(-1)
+                } else {
+                    0
+                })
+            }),
+            Event::MarkChatAsReadUpdate(r) => {
+                self.update_chat(&r.jid, |m| m.unread = Some(if r.action.read == Some(true) { 0 } else { 1 }))
+            }
+            _ => {}
+        }
+    }
+
+    fn update_chat(&self, jid: &Jid, f: impl FnOnce(&mut ChatMeta)) {
+        {
+            let store = self.store.lock().unwrap();
+            let mut meta = ChatMeta {
+                id: store.canonical(&jid.to_non_ad_string()),
+                is_group: jid.is_group(),
+                ..Default::default()
+            };
+            f(&mut meta);
+            let _ = store.upsert_chat(&meta);
+        }
+        self.listener.on_chats_changed();
+    }
+
+    async fn load_group_names(&self, client: &Client) {
+        let Ok(groups) = client.groups().list_participating().await else { return };
+        {
+            let store = self.store.lock().unwrap();
+            for g in groups {
+                let _ = store.upsert_chat(&ChatMeta {
+                    id: g.id.to_non_ad_string(),
+                    title: g.subject,
+                    is_group: true,
+                    ..Default::default()
+                });
+            }
+        }
+        self.listener.on_chats_changed();
+    }
+
+    fn on_message(&self, m: &InboundMessage) {
+        let info = &m.info;
+        let src = &info.source;
+        if info.is_status_stanza || src.chat.is_status_broadcast() || src.chat.is_newsletter() {
+            return;
+        }
+        let parsed = convert::parse(&m.message);
+        if parsed == Parsed::Ignore {
+            return;
+        }
+
+        let store = self.store.lock().unwrap();
+        // One person, one chat: file LID-addressed DMs under the phone number.
+        let chat_raw = src.chat.to_non_ad_string();
+        if !src.is_group {
+            let alt = if src.is_from_me { src.recipient_alt.as_ref() } else { src.sender_alt.as_ref() };
+            if let Some(alt) = alt {
+                let alt = alt.to_non_ad_string();
+                if src.chat.is_lid() {
+                    let _ = store.add_alias(&chat_raw, &alt);
+                }
+            }
+        }
+        let chat_id = store.canonical(&chat_raw);
+        let sender_id = store.canonical(&src.sender.to_non_ad_string());
+        if !src.is_from_me {
+            let _ = store.set_push_name(&sender_id, &info.push_name);
+        }
+
+        let mut incoming = None;
+        match parsed {
+            Parsed::Content(c) => {
+                let msg = NewMessage {
+                    chat_id: chat_id.clone(),
+                    id: info.id.to_string(),
+                    sender_id,
+                    sender_name: (!info.push_name.is_empty()).then(|| info.push_name.to_string()),
+                    from_me: src.is_from_me,
+                    timestamp: info.timestamp.as_secs(),
+                    kind: c.kind,
+                    text: c.text,
+                    status: if src.is_from_me { MessageStatus::Sent } else { MessageStatus::Delivered },
+                    reply_to_id: c.reply_to_id,
+                    reply_preview: c.reply_preview,
+                    raw: Some(protobuf_codec::message_to_vec(m.message.get_base_message())),
+                };
+                if store.insert_message(&msg, true).unwrap_or(false) && !msg.from_me {
+                    incoming = Some(msg);
+                }
+            }
+            Parsed::Edit { target_id, content } => {
+                let _ = store.edit_message(&chat_id, &target_id, content.kind, content.text.as_deref());
+            }
+            Parsed::Revoke { target_id } => {
+                let _ = store.delete_message(&chat_id, &target_id);
+            }
+            Parsed::Reaction { target_id, emoji } => {
+                let _ = store.set_reaction(&chat_id, &target_id, &sender_id, &emoji);
+            }
+            Parsed::Ignore => {}
+        }
+
+        let chat = incoming.as_ref().and_then(|_| store.chat(&chat_id, now()).ok().flatten());
+        drop(store);
+        self.notify_chat(&chat_id);
+        if let (Some(msg), Some(chat)) = (incoming, chat)
+            && !chat.muted
+        {
+            self.listener.on_incoming_message(chat, to_chat_message(msg));
+        }
+    }
+
+    fn on_receipt(&self, r: &Receipt) {
+        use whatsapp_rust::types::presence::ReceiptType;
+        let status = match r.r#type {
+            ReceiptType::Delivered => MessageStatus::Delivered,
+            ReceiptType::Read | ReceiptType::Played => MessageStatus::Read,
+            ReceiptType::ReadSelf | ReceiptType::PlayedSelf => {
+                // We read it on the phone: clear the badge here too.
+                let store = self.store.lock().unwrap();
+                let chat_id = store.canonical(&r.source.chat.to_non_ad_string());
+                let _ = store.mark_read(&chat_id);
+                drop(store);
+                self.listener.on_chats_changed();
+                return;
+            }
+            _ => return,
+        };
+        let chat_id;
+        let mut changed = false;
+        {
+            let store = self.store.lock().unwrap();
+            chat_id = store.canonical(&r.source.chat.to_non_ad_string());
+            for id in &r.message_ids {
+                changed |= store.set_status(&chat_id, &id.to_string(), status).unwrap_or(false);
+            }
+        }
+        if changed {
+            self.listener.on_messages_changed(chat_id);
+        }
+    }
+
+    fn on_history_sync(&self, sync: &LazyHistorySync) {
+        let mut stream = sync.stream();
+        loop {
+            let conv = match stream.next_conversation() {
+                Ok(Some(conv)) => conv,
+                Ok(None) => break,
+                Err(e) => {
+                    log(&format!("history sync: {e}"));
+                    break;
+                }
+            };
+            self.store_conversation(conv);
+        }
+        if let Ok(rest) = stream.remainder() {
+            let store = self.store.lock().unwrap();
+            let _ = store.begin();
+            for p in &rest.pushnames {
+                if let (Some(id), Some(name)) = (&p.id, &p.pushname) {
+                    let _ = store.set_push_name(id, name);
+                }
+            }
+            for m in &rest.phone_number_to_lid_mappings {
+                if let (Some(pn), Some(lid)) = (&m.pn_jid, &m.lid_jid) {
+                    let _ = store.add_alias(lid, pn);
+                }
+            }
+            let _ = store.commit();
+        }
+        if let Some(p) = sync.progress() {
+            self.listener.on_sync_progress(p.min(100));
+        }
+        self.listener.on_chats_changed();
+    }
+
+    fn store_conversation(&self, conv: wa::Conversation) {
+        if conv.id.ends_with("@broadcast") || conv.id.ends_with("@newsletter") {
+            return;
+        }
+        let store = self.store.lock().unwrap();
+        let _ = store.begin();
+        if conv.id.ends_with("@lid")
+            && let Some(pn) = &conv.pn_jid
+        {
+            let _ = store.add_alias(&conv.id, pn);
+        }
+        if let Some(lid) = &conv.lid_jid {
+            let _ = store.add_alias(lid, &conv.id);
+        }
+        let chat_id = store.canonical(&conv.id);
+        let is_group = chat_id.ends_with("@g.us");
+
+        for item in &conv.messages {
+            let Some(web) = item.message.as_option() else { continue };
+            let Some(message) = web.message.as_option() else { continue };
+            let Some(key) = web.key.as_option() else { continue };
+            let Some(id) = key.id.clone() else { continue };
+            let from_me = key.from_me == Some(true);
+            let sender_raw = if from_me {
+                String::new()
+            } else if is_group {
+                key.participant.clone().or_else(|| web.participant.clone()).unwrap_or_default()
+            } else {
+                chat_id.clone()
+            };
+            let sender_id = store.canonical(&sender_raw);
+            if let Some(push) = &web.push_name {
+                let _ = store.set_push_name(&sender_id, push);
+            }
+            match convert::parse(message) {
+                Parsed::Content(c) => {
+                    use wa::web_message_info::Status;
+                    let status = match web.status {
+                        Some(Status::READ) | Some(Status::PLAYED) => MessageStatus::Read,
+                        Some(Status::DELIVERY_ACK) => MessageStatus::Delivered,
+                        Some(Status::ERROR) => MessageStatus::Failed,
+                        _ => MessageStatus::Sent,
+                    };
+                    let _ = store.insert_message(
+                        &NewMessage {
+                            chat_id: chat_id.clone(),
+                            id,
+                            sender_id,
+                            sender_name: web.push_name.clone(),
+                            from_me,
+                            timestamp: web.message_timestamp.unwrap_or_default() as i64,
+                            kind: c.kind,
+                            text: c.text,
+                            status,
+                            reply_to_id: c.reply_to_id,
+                            reply_preview: c.reply_preview,
+                            raw: Some(protobuf_codec::message_to_vec(message.get_base_message())),
+                        },
+                        false,
+                    );
+                }
+                Parsed::Edit { target_id, content } => {
+                    let _ = store.edit_message(&chat_id, &target_id, content.kind, content.text.as_deref());
+                }
+                Parsed::Revoke { target_id } => {
+                    let _ = store.delete_message(&chat_id, &target_id);
+                }
+                Parsed::Reaction { .. } | Parsed::Ignore => {}
+            }
+            for r in &web.reactions {
+                let target = id_of(key);
+                let who = r.key.as_option().and_then(|k| {
+                    if k.from_me == Some(true) { Some(String::new()) } else { k.participant.clone().or(k.remote_jid.clone()) }
+                });
+                if let (Some(target), Some(who), Some(emoji)) = (target, who, &r.text) {
+                    let _ = store.set_reaction(&chat_id, &target, &store.canonical(&who), emoji);
+                }
+            }
+        }
+
+        let _ = store.upsert_chat(&ChatMeta {
+            id: chat_id,
+            title: conv.name.clone().or(conv.display_name.clone()),
+            is_group,
+            unread: conv.unread_count,
+            pinned: conv.pinned.map(|p| p > 0),
+            muted_until: conv.mute_end_time.map(|t| to_secs(t as i64)),
+            archived: conv.archived,
+            last_ts: conv.conversation_timestamp.or(conv.last_msg_timestamp).map(|t| t as i64),
+        });
+        let _ = store.commit();
+    }
+}
+
+fn id_of(key: &wa::MessageKey) -> Option<String> {
+    key.id.clone()
+}
+
+/// WhatsApp mixes seconds and milliseconds; -1 means "forever".
+fn to_secs(t: i64) -> i64 {
+    if t > 100_000_000_000 { t / 1000 } else { t }
+}
+
+fn to_chat_message(m: NewMessage) -> ChatMessage {
+    ChatMessage {
+        id: m.id,
+        chat_id: m.chat_id,
+        sender_id: m.sender_id,
+        sender_name: m.sender_name,
+        from_me: m.from_me,
+        timestamp: m.timestamp,
+        kind: m.kind,
+        text: m.text,
+        status: m.status,
+        edited: false,
+        deleted: false,
+        reply_to_id: m.reply_to_id,
+        reply_preview: m.reply_preview,
+        reactions: String::new(),
+    }
+}
+
+fn log(msg: &str) {
+    eprintln!("[tappo-core] {msg}");
+}

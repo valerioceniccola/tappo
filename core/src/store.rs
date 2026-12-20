@@ -1,0 +1,580 @@
+//! Local message store.
+//!
+//! Tappo keeps chats and messages on disk in SQLite and only loads the page
+//! the UI is showing. Nothing here holds a whole chat in memory, which is
+//! what keeps the app's RAM low no matter how much history there is.
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::types::{ChatMessage, ChatSummary, MessageKind, MessageStatus};
+
+const SCHEMA_VERSION: i64 = 1;
+
+pub struct Store {
+    conn: Connection,
+}
+
+/// A message as written to the store. `raw` is the encoded protobuf, kept on
+/// disk so a reply can quote the original and media can be fetched later.
+#[derive(Debug, Clone, Default)]
+pub struct NewMessage {
+    pub chat_id: String,
+    pub id: String,
+    pub sender_id: String,
+    pub sender_name: Option<String>,
+    pub from_me: bool,
+    pub timestamp: i64,
+    pub kind: MessageKind,
+    pub text: Option<String>,
+    pub status: MessageStatus,
+    pub reply_to_id: Option<String>,
+    pub reply_preview: Option<String>,
+    pub raw: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChatMeta {
+    pub id: String,
+    pub title: Option<String>,
+    pub is_group: bool,
+    pub unread: Option<u32>,
+    pub pinned: Option<bool>,
+    pub muted_until: Option<i64>,
+    pub archived: Option<bool>,
+    pub last_ts: Option<i64>,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> rusqlite::Result<Self> {
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> rusqlite::Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> rusqlite::Result<Self> {
+        // Small page cache: the UI pages through the DB instead of caching.
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA cache_size = -2000;
+             PRAGMA temp_store = FILE;
+             PRAGMA foreign_keys = ON;",
+        )?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < SCHEMA_VERSION {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS chats (
+                    id TEXT PRIMARY KEY,
+                    title TEXT,
+                    is_group INTEGER NOT NULL DEFAULT 0,
+                    last_ts INTEGER NOT NULL DEFAULT 0,
+                    last_preview TEXT,
+                    last_from_me INTEGER NOT NULL DEFAULT 0,
+                    unread INTEGER NOT NULL DEFAULT 0,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    muted_until INTEGER NOT NULL DEFAULT 0,
+                    archived INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS messages (
+                    chat_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    sender_id TEXT NOT NULL,
+                    sender_name TEXT,
+                    from_me INTEGER NOT NULL,
+                    ts INTEGER NOT NULL,
+                    kind INTEGER NOT NULL,
+                    text TEXT,
+                    status INTEGER NOT NULL,
+                    edited INTEGER NOT NULL DEFAULT 0,
+                    deleted INTEGER NOT NULL DEFAULT 0,
+                    reply_to_id TEXT,
+                    reply_preview TEXT,
+                    raw BLOB,
+                    PRIMARY KEY (chat_id, id)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS messages_by_time ON messages (chat_id, ts);
+                CREATE TABLE IF NOT EXISTS reactions (
+                    chat_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    sender_id TEXT NOT NULL,
+                    emoji TEXT NOT NULL,
+                    PRIMARY KEY (chat_id, message_id, sender_id)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS contacts (
+                    jid TEXT PRIMARY KEY,
+                    name TEXT,
+                    push_name TEXT
+                );
+                CREATE TABLE IF NOT EXISTS aliases (
+                    alias TEXT PRIMARY KEY,
+                    canonical TEXT NOT NULL
+                );",
+            )?;
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
+        Ok(Self { conn })
+    }
+
+    /// Maps a LID address to the phone-number address used as the chat key,
+    /// so one person never shows up as two chats.
+    pub fn add_alias(&self, alias: &str, canonical: &str) -> rusqlite::Result<()> {
+        if alias == canonical {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO aliases (alias, canonical) VALUES (?1, ?2)
+             ON CONFLICT(alias) DO UPDATE SET canonical = excluded.canonical",
+            params![alias, canonical],
+        )?;
+        Ok(())
+    }
+
+    pub fn canonical(&self, jid: &str) -> String {
+        self.conn
+            .query_row(
+                "SELECT canonical FROM aliases WHERE alias = ?1",
+                [jid],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| jid.to_string())
+    }
+
+    pub fn set_contact_name(&self, jid: &str, name: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO contacts (jid, name) VALUES (?1, ?2)
+             ON CONFLICT(jid) DO UPDATE SET name = excluded.name",
+            params![jid, name],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_push_name(&self, jid: &str, push_name: &str) -> rusqlite::Result<()> {
+        if push_name.is_empty() {
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO contacts (jid, push_name) VALUES (?1, ?2)
+             ON CONFLICT(jid) DO UPDATE SET push_name = excluded.push_name",
+            params![jid, push_name],
+        )?;
+        Ok(())
+    }
+
+    /// Creates the chat if needed and applies whichever fields are set.
+    pub fn upsert_chat(&self, meta: &ChatMeta) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO chats (id, is_group) VALUES (?1, ?2) ON CONFLICT(id) DO NOTHING",
+            params![meta.id, meta.is_group],
+        )?;
+        if let Some(title) = &meta.title
+            && !title.is_empty()
+        {
+            self.conn.execute(
+                "UPDATE chats SET title = ?2 WHERE id = ?1",
+                params![meta.id, title],
+            )?;
+        }
+        if let Some(unread) = meta.unread {
+            self.conn.execute(
+                "UPDATE chats SET unread = ?2 WHERE id = ?1",
+                params![meta.id, unread],
+            )?;
+        }
+        if let Some(pinned) = meta.pinned {
+            self.conn.execute(
+                "UPDATE chats SET pinned = ?2 WHERE id = ?1",
+                params![meta.id, pinned],
+            )?;
+        }
+        if let Some(muted_until) = meta.muted_until {
+            self.conn.execute(
+                "UPDATE chats SET muted_until = ?2 WHERE id = ?1",
+                params![meta.id, muted_until],
+            )?;
+        }
+        if let Some(archived) = meta.archived {
+            self.conn.execute(
+                "UPDATE chats SET archived = ?2 WHERE id = ?1",
+                params![meta.id, archived],
+            )?;
+        }
+        if let Some(ts) = meta.last_ts {
+            self.conn.execute(
+                "UPDATE chats SET last_ts = MAX(last_ts, ?2) WHERE id = ?1",
+                params![meta.id, ts],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Stores a message. Returns false when it was already there.
+    pub fn insert_message(&self, m: &NewMessage, count_unread: bool) -> rusqlite::Result<bool> {
+        self.upsert_chat(&ChatMeta {
+            id: m.chat_id.clone(),
+            is_group: m.chat_id.ends_with("@g.us"),
+            ..Default::default()
+        })?;
+        let inserted = self.conn.execute(
+            "INSERT INTO messages (chat_id, id, sender_id, sender_name, from_me, ts, kind, text,
+                                   status, reply_to_id, reply_preview, raw)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(chat_id, id) DO NOTHING",
+            params![
+                m.chat_id,
+                m.id,
+                m.sender_id,
+                m.sender_name,
+                m.from_me,
+                m.timestamp,
+                m.kind as i64,
+                m.text,
+                m.status as i64,
+                m.reply_to_id,
+                m.reply_preview,
+                m.raw,
+            ],
+        )? > 0;
+        if !inserted {
+            return Ok(false);
+        }
+        let preview = crate::convert::preview_text(m.kind, m.text.as_deref());
+        self.conn.execute(
+            "UPDATE chats SET last_ts = ?2, last_preview = ?3, last_from_me = ?4
+             WHERE id = ?1 AND last_ts <= ?2",
+            params![m.chat_id, m.timestamp, preview, m.from_me],
+        )?;
+        if count_unread && !m.from_me {
+            self.conn.execute(
+                "UPDATE chats SET unread = unread + 1 WHERE id = ?1",
+                [&m.chat_id],
+            )?;
+        }
+        if m.from_me {
+            // Writing from another device means the chat has been read.
+            self.conn
+                .execute("UPDATE chats SET unread = 0 WHERE id = ?1", [&m.chat_id])?;
+        }
+        Ok(true)
+    }
+
+    /// Replaces the temporary id of a message we sent with the server's id.
+    pub fn confirm_sent(&self, chat_id: &str, temp_id: &str, id: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE messages SET id = ?3, status = ?4 WHERE chat_id = ?1 AND id = ?2",
+            params![chat_id, temp_id, id, MessageStatus::Sent as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_status(&self, chat_id: &str, id: &str, status: MessageStatus) -> rusqlite::Result<bool> {
+        // Status only moves forward (sent → delivered → read), except to Failed.
+        let n = self.conn.execute(
+            "UPDATE messages SET status = ?3
+             WHERE chat_id = ?1 AND id = ?2 AND from_me = 1 AND (status < ?3 OR ?3 = ?4)",
+            params![chat_id, id, status as i64, MessageStatus::Failed as i64],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn edit_message(&self, chat_id: &str, id: &str, kind: MessageKind, text: Option<&str>) -> rusqlite::Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE messages SET text = ?3, kind = ?4, edited = 1 WHERE chat_id = ?1 AND id = ?2",
+            params![chat_id, id, text, kind as i64],
+        )?;
+        self.refresh_preview(chat_id)?;
+        Ok(n > 0)
+    }
+
+    pub fn delete_message(&self, chat_id: &str, id: &str) -> rusqlite::Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE messages SET text = NULL, raw = NULL, deleted = 1 WHERE chat_id = ?1 AND id = ?2",
+            params![chat_id, id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM reactions WHERE chat_id = ?1 AND message_id = ?2",
+            params![chat_id, id],
+        )?;
+        self.refresh_preview(chat_id)?;
+        Ok(n > 0)
+    }
+
+    pub fn set_reaction(&self, chat_id: &str, message_id: &str, sender_id: &str, emoji: &str) -> rusqlite::Result<()> {
+        if emoji.is_empty() {
+            self.conn.execute(
+                "DELETE FROM reactions WHERE chat_id = ?1 AND message_id = ?2 AND sender_id = ?3",
+                params![chat_id, message_id, sender_id],
+            )?;
+        } else {
+            self.conn.execute(
+                "INSERT INTO reactions (chat_id, message_id, sender_id, emoji) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO UPDATE SET emoji = excluded.emoji",
+                params![chat_id, message_id, sender_id, emoji],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn mark_read(&self, chat_id: &str) -> rusqlite::Result<()> {
+        self.conn
+            .execute("UPDATE chats SET unread = 0 WHERE id = ?1", [chat_id])?;
+        Ok(())
+    }
+
+    /// Ids and senders of the incoming messages still to acknowledge as read.
+    pub fn latest_incoming(&self, chat_id: &str, limit: u32) -> rusqlite::Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, sender_id FROM messages WHERE chat_id = ?1 AND from_me = 0
+             ORDER BY ts DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![chat_id, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    pub fn raw_message(&self, chat_id: &str, id: &str) -> rusqlite::Result<Option<(Vec<u8>, String)>> {
+        self.conn
+            .query_row(
+                "SELECT raw, sender_id FROM messages WHERE chat_id = ?1 AND id = ?2 AND raw IS NOT NULL",
+                params![chat_id, id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+    }
+
+    fn refresh_preview(&self, chat_id: &str) -> rusqlite::Result<()> {
+        let last: Option<(i64, Option<String>, bool, bool)> = self
+            .conn
+            .query_row(
+                "SELECT kind, text, from_me, deleted FROM messages WHERE chat_id = ?1
+                 ORDER BY ts DESC LIMIT 1",
+                [chat_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        if let Some((kind, text, from_me, deleted)) = last {
+            let preview = if deleted {
+                crate::convert::DELETED_PREVIEW.to_string()
+            } else {
+                crate::convert::preview_text(MessageKind::from_i64(kind), text.as_deref())
+            };
+            self.conn.execute(
+                "UPDATE chats SET last_preview = ?2, last_from_me = ?3 WHERE id = ?1",
+                params![chat_id, preview, from_me],
+            )?;
+        }
+        Ok(())
+    }
+
+    const CHAT_SELECT: &'static str = "
+        SELECT c.id,
+               COALESCE(NULLIF(c.title, ''), NULLIF(k.name, ''), NULLIF(k.push_name, '')),
+               c.is_group, c.last_ts, c.last_preview, c.last_from_me, c.unread, c.pinned,
+               c.muted_until, c.archived
+        FROM chats c LEFT JOIN contacts k ON k.jid = c.id";
+
+    fn chat_from_row(r: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<ChatSummary> {
+        let id: String = r.get(0)?;
+        let title: Option<String> = r.get(1)?;
+        let muted_until: i64 = r.get(8)?;
+        Ok(ChatSummary {
+            title: title.unwrap_or_else(|| fallback_title(&id)),
+            id,
+            is_group: r.get(2)?,
+            last_message_at: r.get(3)?,
+            last_message_preview: r.get(4)?,
+            last_message_from_me: r.get(5)?,
+            unread_count: r.get(6)?,
+            pinned: r.get::<_, i64>(7)? > 0,
+            // -1 means "muted forever".
+            muted: muted_until == -1 || muted_until > now,
+            archived: r.get(9)?,
+        })
+    }
+
+    pub fn chats(&self, archived: bool, query: Option<&str>, now: i64) -> rusqlite::Result<Vec<ChatSummary>> {
+        let sql = format!(
+            "{} WHERE c.archived = ?1 AND c.last_ts > 0
+               AND (?2 IS NULL OR COALESCE(c.title, k.name, k.push_name, c.id) LIKE '%' || ?2 || '%')
+             ORDER BY c.pinned DESC, c.last_ts DESC",
+            Self::CHAT_SELECT
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params![archived, query], |r| Self::chat_from_row(r, now))?;
+        rows.collect()
+    }
+
+    pub fn chat(&self, id: &str, now: i64) -> rusqlite::Result<Option<ChatSummary>> {
+        let sql = format!("{} WHERE c.id = ?1", Self::CHAT_SELECT);
+        self.conn
+            .query_row(&sql, [id], |r| Self::chat_from_row(r, now))
+            .optional()
+    }
+
+    /// One page of a chat, oldest first, ending just before `before_ts`.
+    pub fn messages(&self, chat_id: &str, before_ts: Option<i64>, limit: u32) -> rusqlite::Result<Vec<ChatMessage>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT m.id, m.sender_id,
+                    COALESCE(NULLIF(k.name, ''), NULLIF(m.sender_name, ''), NULLIF(k.push_name, '')),
+                    m.from_me, m.ts, m.kind, m.text, m.status, m.edited, m.deleted,
+                    m.reply_to_id, m.reply_preview,
+                    (SELECT group_concat(emoji, '') FROM reactions r
+                      WHERE r.chat_id = m.chat_id AND r.message_id = m.id)
+             FROM messages m LEFT JOIN contacts k ON k.jid = m.sender_id
+             WHERE m.chat_id = ?1 AND m.ts < ?2
+             ORDER BY m.ts DESC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(
+            params![chat_id, before_ts.unwrap_or(i64::MAX), limit],
+            |r| {
+                Ok(ChatMessage {
+                    id: r.get(0)?,
+                    chat_id: chat_id.to_string(),
+                    sender_id: r.get(1)?,
+                    sender_name: r.get(2)?,
+                    from_me: r.get(3)?,
+                    timestamp: r.get(4)?,
+                    kind: MessageKind::from_i64(r.get(5)?),
+                    text: r.get(6)?,
+                    status: MessageStatus::from_i64(r.get(7)?),
+                    edited: r.get(8)?,
+                    deleted: r.get(9)?,
+                    reply_to_id: r.get(10)?,
+                    reply_preview: r.get(11)?,
+                    reactions: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                })
+            },
+        )?;
+        let mut page: Vec<ChatMessage> = rows.collect::<rusqlite::Result<_>>()?;
+        page.reverse();
+        Ok(page)
+    }
+
+    pub fn clear_all(&self) -> rusqlite::Result<()> {
+        self.conn.execute_batch(
+            "DELETE FROM messages; DELETE FROM chats; DELETE FROM reactions;
+             DELETE FROM contacts; DELETE FROM aliases; VACUUM;",
+        )
+    }
+
+    pub fn begin(&self) -> rusqlite::Result<()> {
+        self.conn.execute_batch("BEGIN")
+    }
+
+    pub fn commit(&self) -> rusqlite::Result<()> {
+        self.conn.execute_batch("COMMIT")
+    }
+}
+
+/// "393331234567@s.whatsapp.net" → "+39 333 1234567"-ish: the bare number.
+pub fn fallback_title(jid: &str) -> String {
+    let user = jid.split('@').next().unwrap_or(jid);
+    let user = user.split(':').next().unwrap_or(user);
+    if jid.ends_with("@s.whatsapp.net") && user.chars().all(|c| c.is_ascii_digit()) {
+        format!("+{user}")
+    } else {
+        user.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(chat: &str, id: &str, ts: i64, from_me: bool, text: &str) -> NewMessage {
+        NewMessage {
+            chat_id: chat.into(),
+            id: id.into(),
+            sender_id: if from_me { "me@s.whatsapp.net".into() } else { chat.into() },
+            from_me,
+            timestamp: ts,
+            kind: MessageKind::Text,
+            text: Some(text.into()),
+            status: if from_me { MessageStatus::Sent } else { MessageStatus::Delivered },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn chat_list_follows_latest_message_and_counts_unread() {
+        let s = Store::open_in_memory().unwrap();
+        s.insert_message(&msg("1@s.whatsapp.net", "a", 10, false, "ciao"), true).unwrap();
+        s.insert_message(&msg("2@s.whatsapp.net", "b", 20, false, "ehi"), true).unwrap();
+        s.insert_message(&msg("1@s.whatsapp.net", "c", 30, false, "ci sei?"), true).unwrap();
+        // A duplicate delivery must not count twice.
+        assert!(!s.insert_message(&msg("1@s.whatsapp.net", "c", 30, false, "ci sei?"), true).unwrap());
+
+        let chats = s.chats(false, None, 0).unwrap();
+        assert_eq!(chats[0].id, "1@s.whatsapp.net");
+        assert_eq!(chats[0].unread_count, 2);
+        assert_eq!(chats[0].last_message_preview.as_deref(), Some("ci sei?"));
+        assert_eq!(chats[0].title, "+1");
+
+        s.set_contact_name("1@s.whatsapp.net", "Marco").unwrap();
+        s.mark_read("1@s.whatsapp.net").unwrap();
+        let chat = s.chat("1@s.whatsapp.net", 0).unwrap().unwrap();
+        assert_eq!(chat.title, "Marco");
+        assert_eq!(chat.unread_count, 0);
+    }
+
+    #[test]
+    fn pinned_chats_come_first_and_archived_are_separate() {
+        let s = Store::open_in_memory().unwrap();
+        s.insert_message(&msg("1@s.whatsapp.net", "a", 10, false, "x"), false).unwrap();
+        s.insert_message(&msg("2@s.whatsapp.net", "b", 20, false, "y"), false).unwrap();
+        s.insert_message(&msg("3@s.whatsapp.net", "c", 30, false, "z"), false).unwrap();
+        s.upsert_chat(&ChatMeta { id: "1@s.whatsapp.net".into(), pinned: Some(true), ..Default::default() }).unwrap();
+        s.upsert_chat(&ChatMeta { id: "3@s.whatsapp.net".into(), archived: Some(true), ..Default::default() }).unwrap();
+        let ids: Vec<_> = s.chats(false, None, 0).unwrap().into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec!["1@s.whatsapp.net", "2@s.whatsapp.net"]);
+        assert_eq!(s.chats(true, None, 0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn messages_page_backwards_in_time() {
+        let s = Store::open_in_memory().unwrap();
+        for i in 0..10 {
+            s.insert_message(&msg("1@s.whatsapp.net", &format!("m{i}"), i, i % 2 == 0, "t"), false).unwrap();
+        }
+        let page = s.messages("1@s.whatsapp.net", None, 4).unwrap();
+        let ids: Vec<_> = page.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["m6", "m7", "m8", "m9"]);
+        let older = s.messages("1@s.whatsapp.net", Some(page[0].timestamp), 4).unwrap();
+        assert_eq!(older.last().unwrap().id, "m5");
+    }
+
+    #[test]
+    fn status_only_moves_forward_and_edits_update_preview() {
+        let s = Store::open_in_memory().unwrap();
+        s.insert_message(&msg("1@s.whatsapp.net", "tmp", 5, true, "bozza"), false).unwrap();
+        s.confirm_sent("1@s.whatsapp.net", "tmp", "ABC").unwrap();
+        assert!(s.set_status("1@s.whatsapp.net", "ABC", MessageStatus::Read).unwrap());
+        assert!(!s.set_status("1@s.whatsapp.net", "ABC", MessageStatus::Delivered).unwrap());
+        s.edit_message("1@s.whatsapp.net", "ABC", MessageKind::Text, Some("finale")).unwrap();
+        let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
+        assert_eq!(m.status, MessageStatus::Read);
+        assert!(m.edited);
+        assert_eq!(s.chat("1@s.whatsapp.net", 0).unwrap().unwrap().last_message_preview.as_deref(), Some("finale"));
+
+        s.set_reaction("1@s.whatsapp.net", "ABC", "2@s.whatsapp.net", "👍").unwrap();
+        assert_eq!(s.messages("1@s.whatsapp.net", None, 10).unwrap()[0].reactions, "👍");
+        s.delete_message("1@s.whatsapp.net", "ABC").unwrap();
+        let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
+        assert!(m.deleted && m.text.is_none() && m.reactions.is_empty());
+    }
+
+    #[test]
+    fn aliases_resolve_to_canonical_chat() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_alias("123@lid", "39333@s.whatsapp.net").unwrap();
+        assert_eq!(s.canonical("123@lid"), "39333@s.whatsapp.net");
+        assert_eq!(s.canonical("999@lid"), "999@lid");
+    }
+}

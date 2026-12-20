@@ -1,0 +1,34 @@
+name: Tappo
+options:
+  bundleIdPrefix: com.valerioceniccola
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Tappo:
+    type: application
+    platform: macOS
+    sources:
+      - path: Tappo
+      - path: Generated/tappo_core.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.valerioceniccola.tappo
+        PRODUCT_NAME: Tappo
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Tappo
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
+        INFOPLIST_KEY_NSHumanReadableCopyright: "MIT License"
+        SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Generated
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/../core/target/universal-release
+        OTHER_LDFLAGS: "-ltappo_core -framework Security -framework SystemConfiguration -framework CoreFoundation"
+        ENABLE_HARDENED_RUNTIME: NO
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        DEAD_CODE_STRIPPING: YES
+        COMBINE_HIDPI_IMAGES: YES

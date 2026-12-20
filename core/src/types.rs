@@ -1,0 +1,137 @@
+//! Types shared with the Swift app through UniFFI.
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatSummary {
+    pub id: String,
+    pub title: String,
+    pub is_group: bool,
+    /// Unix seconds.
+    pub last_message_at: i64,
+    pub last_message_preview: Option<String>,
+    pub last_message_from_me: bool,
+    pub unread_count: u32,
+    pub pinned: bool,
+    pub muted: bool,
+    pub archived: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ChatMessage {
+    pub id: String,
+    pub chat_id: String,
+    pub sender_id: String,
+    pub sender_name: Option<String>,
+    pub from_me: bool,
+    /// Unix seconds.
+    pub timestamp: i64,
+    pub kind: MessageKind,
+    /// Text, or the caption of a media message.
+    pub text: Option<String>,
+    pub status: MessageStatus,
+    pub edited: bool,
+    pub deleted: bool,
+    pub reply_to_id: Option<String>,
+    pub reply_preview: Option<String>,
+    /// Reaction emoji, concatenated (e.g. "👍❤️").
+    pub reactions: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+#[repr(i64)]
+pub enum MessageKind {
+    #[default]
+    Text = 0,
+    Image = 1,
+    Video = 2,
+    Audio = 3,
+    Voice = 4,
+    Document = 5,
+    Sticker = 6,
+    Location = 7,
+    Contact = 8,
+    Poll = 9,
+    Other = 10,
+}
+
+impl MessageKind {
+    pub fn from_i64(v: i64) -> Self {
+        match v {
+            0 => Self::Text,
+            1 => Self::Image,
+            2 => Self::Video,
+            3 => Self::Audio,
+            4 => Self::Voice,
+            5 => Self::Document,
+            6 => Self::Sticker,
+            7 => Self::Location,
+            8 => Self::Contact,
+            9 => Self::Poll,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Ordered: a status only ever moves to a higher value (Failed aside).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, uniffi::Enum)]
+#[repr(i64)]
+pub enum MessageStatus {
+    Pending = 0,
+    #[default]
+    Sent = 1,
+    Delivered = 2,
+    Read = 3,
+    Failed = 9,
+}
+
+impl MessageStatus {
+    pub fn from_i64(v: i64) -> Self {
+        match v {
+            0 => Self::Pending,
+            1 => Self::Sent,
+            2 => Self::Delivered,
+            3 => Self::Read,
+            _ => Self::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionState {
+    Connecting,
+    /// Not linked yet: the app shows the QR code.
+    WaitingForPairing,
+    Connected,
+    Disconnected,
+    LoggedOut,
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum CoreError {
+    #[error("storage error: {0}")]
+    Storage(String),
+    #[error("not connected")]
+    NotConnected,
+    #[error("invalid chat id: {0}")]
+    InvalidChat(String),
+}
+
+impl From<rusqlite::Error> for CoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Storage(e.to_string())
+    }
+}
+
+/// Callbacks into the app. They run on a background thread: the Swift side
+/// hops to the main actor before touching the UI.
+#[uniffi::export(with_foreign)]
+pub trait CoreListener: Send + Sync {
+    fn on_connection_state(&self, state: ConnectionState);
+    /// A new pairing QR payload; render it as a QR image.
+    fn on_qr_code(&self, code: String);
+    fn on_chats_changed(&self);
+    fn on_messages_changed(&self, chat_id: String);
+    /// A new incoming message, for notifications.
+    fn on_incoming_message(&self, chat: ChatSummary, message: ChatMessage);
+    /// History sync progress, 0–100.
+    fn on_sync_progress(&self, percent: u32);
+}

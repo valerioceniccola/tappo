@@ -1,0 +1,8 @@
+core/target/
+app/Generated/
+app/Tappo.xcodeproj/
+build/
+DerivedData/
+.DS_Store
+*.xcuserstate
+xcuserdata/
