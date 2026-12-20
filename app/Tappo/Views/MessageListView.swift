@@ -106,6 +106,7 @@ struct MessageListView: NSViewRepresentable {
             table.gridStyleMask = []
             table.focusRingType = .none
             table.allowsColumnSelection = false
+            table.allowsTypeSelect = false
             let column = NSTableColumn(identifier: .init("message"))
             column.resizingMask = .autoresizingMask
             table.addTableColumn(column)

@@ -172,6 +172,22 @@ struct ConversationView: View {
             if first.count < 15 { askPhone() }
             if !composerFocused && !ChatTable.browsingByKeys { composerFocused = true }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .typeIntoComposer)) { note in
+            ChatTable.browsingByKeys = false
+            // Off and on again: the state may still say focused while the
+            // list holds the keyboard.
+            composerFocused = false
+            DispatchQueue.main.async {
+                composerFocused = true
+                if let event = note.object as? NSEvent {
+                    DispatchQueue.main.async {
+                        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+                            editor.keyDown(with: event)
+                        }
+                    }
+                }
+            }
+        }
         // Members need the connection, which may come after the chat opens.
         .onChange(of: model.connection) {
             if model.connection == .connected { loadExtras() }

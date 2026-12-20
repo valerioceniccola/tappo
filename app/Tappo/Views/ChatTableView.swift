@@ -18,6 +18,8 @@ struct ChatTableView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = ChatTable()
+        // Typing a letter in the list once jumped to a chat starting with it.
+        table.allowsTypeSelect = false
         table.onPick = { [weak coordinator = context.coordinator] row in coordinator?.pick(row) }
         table.headerView = nil
         table.style = .sourceList
@@ -178,6 +180,14 @@ final class ChatTable: NSTableView {
     }
 
     override func keyDown(with event: NSEvent) {
+        // Text typed while the list has the keyboard goes to the composer.
+        if event.modifierFlags.intersection([.command, .control]).isEmpty,
+           let chars = event.characters, let scalar = chars.unicodeScalars.first,
+           !CharacterSet.controlCharacters.contains(scalar),
+           !(0xF700...0xF8FF).contains(scalar.value) {
+            NotificationCenter.default.post(name: .typeIntoComposer, object: event)
+            return
+        }
         let down = event.keyCode == 125, up = event.keyCode == 126
         guard (down || up), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else {
             return super.keyDown(with: event)
@@ -562,4 +572,9 @@ final class OverlayScrollView: NSScrollView {
         get { .overlay }
         set { super.scrollerStyle = .overlay }
     }
+}
+
+extension Notification.Name {
+    /// Focus the open chat's composer; with a key event as object, type it there too.
+    static let typeIntoComposer = Notification.Name("TappoTypeIntoComposer")
 }
