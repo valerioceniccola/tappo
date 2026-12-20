@@ -113,13 +113,23 @@ enum NativeBubble {
     }
 
     /// "★ modificato 12:34 ✓✓"
+    private static var symbols: [String: NSImage] = [:]
+
+    /// Tick, clock, star and timer images, made once each.
+    static func symbolImage(_ name: String, _ color: NSColor, size: CGFloat, weight: NSFont.Weight) -> NSImage? {
+        let key = "\(name)|\(color.hashValue)|\(size)|\(weight.rawValue)"
+        if let image = symbols[key] { return image }
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: weight).applying(.init(paletteColors: [color])))
+        symbols[key] = image
+        return image
+    }
+
     static func meta(_ m: ChatMessage) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let secondary: [NSAttributedString.Key: Any] = [.font: caption2, .foregroundColor: NSColor.secondaryLabelColor]
         func symbol(_ name: String, _ color: NSColor, size: CGFloat, weight: NSFont.Weight = .regular, kern: CGFloat = 0) {
-            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: size, weight: weight).applying(.init(paletteColors: [color])))
-            else { return }
+            guard let image = symbolImage(name, color, size: size, weight: weight) else { return }
             let a = NSTextAttachment()
             a.image = image
             let s = NSMutableAttributedString(attachment: a)
@@ -204,7 +214,20 @@ enum NativeBubble {
 
     static let hoverWidth: CGFloat = 88
 
+    /// Layouts already computed, so a reopened chat (and the cell after its
+    /// height) measures no text again.
+    private static var layouts: [String: Layout] = [:]
+
     static func layout(_ m: ChatMessage, showSender: Bool, isGroup: Bool, width: CGFloat) -> Layout {
+        let key = "\(m.id)|\(m.text?.hashValue ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.starred)|\(m.forwarded)|\(m.disappearing)|\(m.replyPreview?.hashValue ?? 0)|\(m.senderName ?? "")|\(showSender)|\(isGroup)|\(Int(width))|\(textSize)"
+        if let known = layouts[key] { return known }
+        let l = computeLayout(m, showSender: showSender, isGroup: isGroup, width: width)
+        if layouts.count > 3000 { layouts.removeAll(keepingCapacity: true) }
+        layouts[key] = l
+        return l
+    }
+
+    private static func computeLayout(_ m: ChatMessage, showSender: Bool, isGroup: Bool, width: CGFloat) -> Layout {
         var l = Layout()
         let fontSize = textSize
         let maxOuter = max(max((width - 32) * 0.7, 120) - hoverWidth - 6, 60)

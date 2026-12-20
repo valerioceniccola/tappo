@@ -108,6 +108,9 @@ struct MessageListView: NSViewRepresentable {
         private var pinnedIds: Set<String> = []
         private var revealCount = 0
         private var unread = 0
+        /// Text cells kept alive: the table lets go of the ones it is not
+        /// showing, and making one costs more than configuring it.
+        private var spareTextCells: [NativeTextCell] = []
 
         func update(_ view: MessageListView) {
             #if DEBUG
@@ -325,11 +328,14 @@ struct MessageListView: NSViewRepresentable {
                 Bench.count("native")
                 #endif
                 let id = NSUserInterfaceItemIdentifier("text")
-                let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? NativeTextCell) ?? {
-                    let cell = NativeTextCell()
-                    cell.identifier = id
-                    return cell
-                }()
+                let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? NativeTextCell)
+                    ?? spareTextCells.first { $0.superview == nil }
+                    ?? {
+                        let cell = NativeTextCell()
+                        cell.identifier = id
+                        if spareTextCells.count < 60 { spareTextCells.append(cell) }
+                        return cell
+                    }()
                 let onReply = parent.onReply
                 cell.configure(message, showSender: showSender, context: .init(
                     model: parent.model, isGroup: parent.isGroup, pinned: pinnedIds.contains(message.id),
