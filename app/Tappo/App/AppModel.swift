@@ -125,6 +125,24 @@ final class AppModel {
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             }
         }
+        // `-TappoMediaCheck YES` downloads the photos of the first 15 chats
+        // (newest 200 messages each) and logs what fails, and why.
+        if UserDefaults.standard.bool(forKey: "TappoMediaCheck"), let core {
+            let ids = chats.prefix(15).map(\.id)
+            Task.detached {
+                try? await Task.sleep(for: .seconds(12))
+                var ok = 0, failed: [String: Int] = [:]
+                for id in ids {
+                    let page = (try? core.messages(chatId: id, beforeTimestamp: nil, limit: 200)) ?? []
+                    for m in page where m.kind == .image || m.kind == .sticker {
+                        do { _ = try core.downloadMedia(chatId: id, messageId: m.id); ok += 1 }
+                        catch { failed["\(error)".prefix(90).description, default: 0] += 1; FileHandle.standardError.write(("[mediafail] \(m.kind) \(error)\n").data(using: .utf8)!) }
+                    }
+                    FileHandle.standardError.write(("[mediachat] ok \(ok) failed \(failed.values.reduce(0, +))\n").data(using: .utf8)!)
+                }
+                FileHandle.standardError.write(("[mediacheck] ok \(ok) failed \(failed)\n").data(using: .utf8)!)
+            }
+        }
         // `-TappoBenchSwitch YES` opens the first 10 chats in turn and logs timings.
         if UserDefaults.standard.bool(forKey: "TappoBenchSwitch") {
             setvbuf(stdout, nil, _IONBF, 0)

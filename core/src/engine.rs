@@ -211,40 +211,133 @@ impl TappoCore {
     }
 
     pub fn download_media(&self, chat_id: String, message_id: String) -> Result<String, CoreError> {
-        let raw = self.inner.store.lock().unwrap().raw_message(&chat_id, &message_id)?;
-        let (raw, _) = raw.ok_or_else(|| CoreError::MediaUnavailable("message not stored".into()))?;
+        self.fetch_media(&chat_id, &message_id, false)
+    }
+
+    /// For media WhatsApp's servers no longer have (`MediaExpired`): asks
+    /// the phone that sent it to upload it again, then downloads it. Like
+    /// tapping an expired photo in WhatsApp. Takes up to a minute.
+    pub fn redownload_media(&self, chat_id: String, message_id: String) -> Result<String, CoreError> {
+        self.fetch_media(&chat_id, &message_id, true)
+    }
+}
+
+/// The media part of a message, copied so its download path can be swapped
+/// for the one a re-upload returns.
+enum MediaPart {
+    Image(wa::message::ImageMessage),
+    Video(wa::message::VideoMessage),
+    Audio(wa::message::AudioMessage),
+    Document(wa::message::DocumentMessage),
+    Sticker(wa::message::StickerMessage),
+}
+
+impl MediaPart {
+    fn of(m: &wa::Message) -> Option<Self> {
+        if let Some(i) = m.image_message.as_option() {
+            Some(Self::Image(i.clone()))
+        } else if let Some(v) = m.video_message.as_option().or(m.ptv_message.as_option()) {
+            Some(Self::Video(v.clone()))
+        } else if let Some(a) = m.audio_message.as_option() {
+            Some(Self::Audio(a.clone()))
+        } else if let Some(d) = convert::document(m) {
+            Some(Self::Document(d.clone()))
+        } else {
+            m.sticker_message.as_option().map(|s| Self::Sticker(s.clone()))
+        }
+    }
+
+    fn downloadable(&self) -> &dyn whatsapp_rust::download::Downloadable {
+        match self {
+            Self::Image(x) => x,
+            Self::Video(x) => x,
+            Self::Audio(x) => x,
+            Self::Document(x) => x,
+            Self::Sticker(x) => x,
+        }
+    }
+
+    fn media_key(&self) -> Option<[u8; 32]> {
+        let key = match self {
+            Self::Image(x) => x.media_key.as_ref(),
+            Self::Video(x) => x.media_key.as_ref(),
+            Self::Audio(x) => x.media_key.as_ref(),
+            Self::Document(x) => x.media_key.as_ref(),
+            Self::Sticker(x) => x.media_key.as_ref(),
+        };
+        key.and_then(|k| <[u8; 32]>::try_from(k.as_slice()).ok())
+    }
+
+    fn set_direct_path(&mut self, path: String) {
+        match self {
+            Self::Image(x) => x.direct_path = Some(path),
+            Self::Video(x) => x.direct_path = Some(path),
+            Self::Audio(x) => x.direct_path = Some(path),
+            Self::Document(x) => x.direct_path = Some(path),
+            Self::Sticker(x) => x.direct_path = Some(path),
+        }
+    }
+}
+
+impl TappoCore {
+    fn fetch_media(&self, chat_id: &str, message_id: &str, reupload: bool) -> Result<String, CoreError> {
+        use whatsapp_rust::download::{ClientDownloadError, DownloadLimits};
+        let raw = self.inner.store.lock().unwrap().raw_message(chat_id, message_id)?;
+        let (raw, sender) = raw.ok_or_else(|| CoreError::MediaUnavailable("message not stored".into()))?;
         let proto = protobuf_codec::message_decode(&raw).map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
         let m = proto.get_base_message();
         let (info, _) = convert::details(m);
         let info = info.ok_or_else(|| CoreError::MediaUnavailable("no media".into()))?;
         let ext = media::extension(info.mimetype.as_deref(), info.file_name.as_deref());
-        let path = self.inner.media.path_for(&chat_id, &message_id, &ext);
+        let path = self.inner.media.path_for(chat_id, message_id, &ext);
         if let Some(found) = self.inner.media.lookup(&path) {
             return Ok(found.to_string_lossy().into_owned());
         }
         let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
-        use whatsapp_rust::download::{DownloadLimits, Downloadable};
-        let target: &dyn Downloadable = if let Some(i) = m.image_message.as_option() {
-            i
-        } else if let Some(v) = m.video_message.as_option().or(m.ptv_message.as_option()) {
-            v
-        } else if let Some(a) = m.audio_message.as_option() {
-            a
-        } else if let Some(d) = convert::document(m) {
-            d
-        } else if let Some(s) = m.sticker_message.as_option() {
-            s
-        } else {
-            return Err(CoreError::MediaUnavailable("no media".into()));
+        let mut part = MediaPart::of(m).ok_or_else(|| CoreError::MediaUnavailable("no media".into()))?;
+        if reupload {
+            let key = part.media_key().ok_or_else(|| CoreError::MediaUnavailable("no media key".into()))?;
+            let from_me = self
+                .inner
+                .store
+                .lock()
+                .unwrap()
+                .message_origin(chat_id, message_id)?
+                .map(|o| o.0)
+                .unwrap_or(false);
+            let chat: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.to_string()))?;
+            let sender_jid = sender.parse::<Jid>().ok().filter(|_| !from_me && !chat.is_pn() && !chat_id.ends_with("@lid"));
+            use whatsapp_rust::wacore::types::message_ref::{MessageId, MessageRef};
+            let id = MessageId::new(message_id).map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+            let target = MessageRef::new(&chat, id, sender_jid.as_ref(), from_me)
+                .map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+            let request = whatsapp_rust::MediaReuploadRequest { target, media_key: &key };
+            let result = self
+                .rt
+                .block_on(async { tokio::time::timeout(Duration::from_secs(60), client.media_reupload().request(&request)).await })
+                .map_err(|_| CoreError::MediaUnavailable("the phone did not answer".into()))?
+                .map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+            match result {
+                whatsapp_rust::MediaRetryResult::Success { direct_path, .. } => part.set_direct_path(direct_path),
+                other => return Err(CoreError::MediaUnavailable(format!("{other:?}"))),
+            }
+        }
+        let download = self.rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(90), client.download(part.downloadable(), DownloadLimits::default())).await
+        });
+        let bytes = match download {
+            Err(_) => return Err(CoreError::MediaUnavailable("download timed out".into())),
+            Ok(Err(ClientDownloadError::ReferenceRejected(_))) => return Err(CoreError::MediaExpired),
+            Ok(Err(e)) => return Err(CoreError::MediaUnavailable(e.to_string())),
+            Ok(Ok(bytes)) => bytes,
         };
-        let bytes = self
-            .rt
-            .block_on(client.download(target, DownloadLimits::default()))
-            .map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
         self.inner.media.store(&path, &bytes).map_err(|e| CoreError::Storage(e.to_string()))?;
         Ok(path.to_string_lossy().into_owned())
     }
+}
 
+#[uniffi::export]
+impl TappoCore {
     /// Asks the phone for older messages of a chat (before the oldest one
     /// stored here, or the latest ones if there are none). They arrive later
     /// as a history sync and show up through `on_messages_changed`.

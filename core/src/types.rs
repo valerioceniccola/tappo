@@ -171,6 +171,10 @@ pub enum CoreError {
     /// WhatsApp no longer has the file (or it could not be fetched).
     #[error("media unavailable: {0}")]
     MediaUnavailable(String),
+    /// WhatsApp's servers no longer have the file: `redownload_media` asks
+    /// the sender's phone for it again.
+    #[error("media expired on the server")]
+    MediaExpired,
 }
 
 impl From<rusqlite::Error> for CoreError {

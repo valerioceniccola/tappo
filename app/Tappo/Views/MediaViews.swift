@@ -20,7 +20,7 @@ enum ImageLoader {
 
     static func load(_ path: String, maxPixel: CGFloat) async -> NSImage? {
         if let hit = cached(path, maxPixel: maxPixel) { return hit }
-        let image = await Task.detached(priority: .userInitiated) { () -> NSImage? in
+        let cg = await Background.decode { () -> CGImage? in
             let url = URL(fileURLWithPath: path) as CFURL
             guard let source = CGImageSourceCreateWithURL(url, nil) else { return nil }
             let options: [CFString: Any] = [
@@ -29,9 +29,9 @@ enum ImageLoader {
                 kCGImageSourceThumbnailMaxPixelSize: maxPixel,
                 kCGImageSourceShouldCacheImmediately: true,
             ]
-            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        }.value
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+        let image = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
         if let image {
             let cost = Int(image.size.width * image.size.height * 4)
             cache.setObject(image, forKey: key(path, maxPixel), cost: cost)
@@ -49,31 +49,101 @@ enum ImageLoader {
     }
 }
 
+/// Blocking work (downloads, decoding) on its own threads, a few at a
+/// time: never on Swift's shared pool, where a dozen photos downloading
+/// at once would stall every other task in the app.
+enum Background {
+    private static let downloads: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "tappo.downloads"
+        q.maxConcurrentOperationCount = 6
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+    private static let decoding: OperationQueue = {
+        let q = OperationQueue()
+        q.name = "tappo.decoding"
+        q.maxConcurrentOperationCount = 3
+        q.qualityOfService = .userInitiated
+        return q
+    }()
+
+    static func download<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await run(on: downloads, work)
+    }
+
+    static func decode<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await run(on: decoding, work)
+    }
+
+    private static func run<T: Sendable>(on queue: OperationQueue, _ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { done in
+            queue.addOperation { done.resume(returning: work()) }
+        }
+    }
+}
+
 /// Fetches a message's file through the core, off the main thread.
 @MainActor
 final class MediaFetcher: ObservableObject {
-    @Published var path: String?
-    @Published var failed = false
-    @Published var loading = false
+    enum Failure {
+        /// WhatsApp's servers dropped the file: the next try asks the phone.
+        case expired
+        /// Asked the phone too, or something else went wrong.
+        case unavailable
+    }
 
+    @Published var path: String?
+    @Published var failure: Failure?
+    @Published var loading = false
+    var failed: Bool { failure != nil }
+
+    /// The file, downloading it if needed. After an `expired` failure this
+    /// asks the sender's phone to upload it again (only on a click).
     func fetch(_ model: AppModel, _ message: ChatMessage) async -> String? {
         if let path { return path }
-        if let cached = message.media?.cachedPath {
+        if let cached = message.media?.cachedPath, FileManager.default.fileExists(atPath: cached) {
             path = cached
             return cached
         }
         guard !loading, let core = model.core else { return nil }
         loading = true
-        failed = false
-        let chatId = message.chatId
-        let id = message.id
-        let result = await Task.detached(priority: .userInitiated) { () -> String? in
-            try? core.downloadMedia(chatId: chatId, messageId: id)
-        }.value
-        loading = false
-        path = result
-        failed = result == nil
-        return result
+        defer { loading = false }
+        let reupload = failure == .expired
+        failure = nil
+        // Right after launch: wait for the connection rather than fail.
+        for _ in 0..<120 where model.connection != .connected {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        let chatId = message.chatId, id = message.id
+        for attempt in 0..<2 {
+            let result = await Background.download { () -> Result<String, CoreError> in
+                do {
+                    return .success(reupload
+                        ? try core.redownloadMedia(chatId: chatId, messageId: id)
+                        : try core.downloadMedia(chatId: chatId, messageId: id))
+                } catch let error as CoreError {
+                    return .failure(error)
+                } catch {
+                    return .failure(.MediaUnavailable("\(error)"))
+                }
+            }
+            switch result {
+            case .success(let found):
+                path = found
+                return found
+            case .failure(.NotConnected) where attempt == 0:
+                try? await Task.sleep(for: .seconds(3))
+            case .failure(.MediaExpired):
+                failure = reupload ? .unavailable : .expired
+                return nil
+            case .failure:
+                failure = .unavailable
+                return nil
+            }
+        }
+        failure = .unavailable
+        return nil
     }
 }
 
@@ -121,12 +191,25 @@ struct VisualMediaView: View {
 
     @ViewBuilder
     private var overlay: some View {
-        if fetcher.failed {
-            Label("Media non più disponibile, aprilo sul telefono", systemImage: "exclamationmark.icloud")
-                .font(.caption)
-                .padding(6)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                .padding(6)
+        if fetcher.failure == .expired {
+            Button { retry() } label: {
+                Label("Scarica", systemImage: "arrow.down.circle.fill")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("WhatsApp non ha più il file: lo chiedo al telefono di chi l'ha mandato")
+        } else if fetcher.failure == .unavailable {
+            Button { retry() } label: {
+                Label("Non disponibile, riprova", systemImage: "arrow.clockwise")
+                    .font(.caption)
+                    .padding(6)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+            .help("Se non arriva, aprilo sul telefono")
         } else if fetcher.loading {
             ProgressView().controlSize(.small)
         } else if isVideo && !info.isGif {
@@ -160,13 +243,25 @@ struct VisualMediaView: View {
             return
         }
         guard let path = await fetcher.fetch(model, message) else { return }
+        await show(path)
+    }
+
+    private func show(_ path: String) async {
         if !info.isGif || reduceMotion {
             let scale = NSScreen.main?.backingScaleFactor ?? 2
             image = await ImageLoader.load(path, maxPixel: max(displaySize.width, displaySize.height) * scale)
         }
     }
 
+    private func retry() {
+        Task {
+            guard let path = await fetcher.fetch(model, message) else { return }
+            await show(path)
+        }
+    }
+
     private func open() {
+        if fetcher.failed { return retry() }
         Task {
             guard let path = await fetcher.fetch(model, message) else { return }
             preview = URL(fileURLWithPath: path)
@@ -244,7 +339,8 @@ struct FileMediaView: View {
     }
 
     private var subtitle: String {
-        if fetcher.failed { return "Non più disponibile, aprilo sul telefono" }
+        if fetcher.failure == .expired { return "Clic per scaricarlo di nuovo dal telefono di chi l'ha mandato" }
+        if fetcher.failed { return "Non disponibile: clic per riprovare, o aprilo sul telefono" }
         var parts: [String] = []
         if info.durationSecs > 0 { parts.append(VisualMediaView.duration(info.durationSecs)) }
         if info.fileSize > 0 { parts.append(ByteCountFormatter.string(fromByteCount: Int64(info.fileSize), countStyle: .file)) }
@@ -600,7 +696,7 @@ struct AudioMessageView: View {
         guard let core = model.core else { return }
         let chatId = message.chatId, id = message.id, fromMe = message.fromMe
         Task {
-            let path = await Task.detached { try? core.downloadMedia(chatId: chatId, messageId: id) }.value
+            let path = await Background.download { try? core.downloadMedia(chatId: chatId, messageId: id) }
             guard let path else { return }
             AudioCenter.shared.toggle(id: id, path: path)
             if !fromMe {
