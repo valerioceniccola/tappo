@@ -559,28 +559,39 @@ private final class BodyField: NSTextField {
 /// The bubble, a pill for one line, with Messages' tail at the bottom
 /// outer corner on the last bubble of a run.
 private final class BubbleBackground: NSView {
-    static let tailWidth: CGFloat = 6
+    static let tailWidth: CGFloat = 5
     var fromMe = false
     var tail = false
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         NSColor(fromMe ? Palette.outgoing : Palette.incoming).setFill()
         let w = Self.tailWidth
-        let r = fromMe
-            ? NSRect(x: 0, y: 0, width: bounds.width - w, height: bounds.height)
-            : NSRect(x: w, y: 0, width: bounds.width - w, height: bounds.height)
+        // Built for a bubble on the right (tail sticking out right), then
+        // mirrored for the left: one path, filled once, so no seam.
+        let r = NSRect(x: 0, y: 0, width: bounds.width - w, height: bounds.height)
         let radius = min(17, r.height / 2)
-        NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
-        guard tail else { return }
-        // Drawn for the right side, mirrored for bubbles on the left.
-        let p = NSBezierPath()
-        let e = r.maxX, b = r.maxY
-        p.move(to: NSPoint(x: e - 1, y: b - 15))
-        p.curve(to: NSPoint(x: e + w - 0.5, y: b - 0.3),
-                controlPoint1: NSPoint(x: e - 1, y: b - 5), controlPoint2: NSPoint(x: e + 2, y: b - 1.2))
-        p.curve(to: NSPoint(x: e - 13, y: b - 2.5),
-                controlPoint1: NSPoint(x: e - 2, y: b + 0.8), controlPoint2: NSPoint(x: e - 8, y: b - 0.5))
-        p.close()
+        let p: NSBezierPath
+        if tail {
+            // One outline: the bottom outer corner becomes Messages' tail,
+            // running out to a tip and curling back into the bottom edge.
+            let e = r.maxX, b = r.maxY, x0 = r.minX, y0 = r.minY
+            p = NSBezierPath()
+            p.move(to: NSPoint(x: x0 + radius, y: y0))
+            p.line(to: NSPoint(x: e - radius, y: y0))
+            p.appendArc(withCenter: NSPoint(x: e - radius, y: y0 + radius), radius: radius, startAngle: 270, endAngle: 0)
+            p.line(to: NSPoint(x: e, y: b - radius))
+            p.curve(to: NSPoint(x: e + w - 0.6, y: b),
+                    controlPoint1: NSPoint(x: e, y: b - 5), controlPoint2: NSPoint(x: e + 1.2, y: b - 0.8))
+            p.curve(to: NSPoint(x: e - 12, y: b),
+                    controlPoint1: NSPoint(x: e - 1.5, y: b - 1.6), controlPoint2: NSPoint(x: e - 6, y: b))
+            p.line(to: NSPoint(x: x0 + radius, y: b))
+            p.appendArc(withCenter: NSPoint(x: x0 + radius, y: b - radius), radius: radius, startAngle: 90, endAngle: 180)
+            p.line(to: NSPoint(x: x0, y: y0 + radius))
+            p.appendArc(withCenter: NSPoint(x: x0 + radius, y: y0 + radius), radius: radius, startAngle: 180, endAngle: 270)
+            p.close()
+        } else {
+            p = NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius)
+        }
         if !fromMe {
             var flip = AffineTransform(translationByX: bounds.width, byY: 0)
             flip.scale(x: -1, y: 1)
