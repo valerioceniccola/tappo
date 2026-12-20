@@ -82,9 +82,7 @@ struct ConversationView: View {
         #endif
         let chat = model.selectedChat
         withEditing(stack)
-        .navigationTitle(chat?.title ?? "")
-        // Always a subtitle, so the header keeps its height from chat to chat.
-        .navigationSubtitle(subtitle(chat))
+        .modifier(HiddenTitle(title: chat?.title ?? ""))
         .toolbarBackground(Palette.incoming, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
         .task(id: "\(chatId)|\(model.pendingJump?.messageId ?? "")") {
@@ -94,6 +92,26 @@ struct ConversationView: View {
             jump(to: target.messageId)
         }
         .toolbar {
+            // Like Messages: the photo and the name in the middle; under the
+            // name only what helps (online, typing, last seen, members).
+            ToolbarItem(placement: .principal) {
+                if let chat {
+                    let sub = subtitle(chat)
+                    HStack(spacing: 8) {
+                        ChatAvatar(chat: chat, model: model)
+                            .frame(width: 30, height: 30)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(chat.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            if !sub.isEmpty {
+                                Text(sub).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                    .padding(.trailing, 8)
+                    .frame(maxWidth: 420)
+                    .accessibilityElement(children: .combine)
+                }
+            }
             ToolbarItem {
                 Button { searching.toggle(); if !searching { query = ""; hits = [] } } label: {
                     Image(systemName: "magnifyingglass")
@@ -393,16 +411,14 @@ struct ConversationView: View {
     @MainActor private static var memberCache: [String: String] = [:]
 
     private func subtitle(_ chat: ChatSummary?) -> String {
-        guard let chat else { return " " }
+        guard let chat else { return "" }
         if let activity = model.activityText(chat.id) { return activity }
         if chat.isGroup { _ = membersLoaded; return Self.memberCache[chat.id] ?? "Gruppo" }
         if let presence = model.presence[chat.id] {
             if presence.online { return "online" }
             if let seen = presence.lastSeen, seen > 0 { return Self.lastSeen(seen) }
         }
-        let parts = chat.id.split(separator: "@")
-        if parts.count == 2, parts[1] == "s.whatsapp.net", chat.title != "+\(parts[0])" { return "+\(parts[0])" }
-        return " "
+        return ""
     }
 
     /// "ultimo accesso oggi alle 12:30", "ieri alle…", "il 12/12 alle…".
@@ -881,5 +897,18 @@ private struct SearchBar: View {
         .background(Palette.incoming)
         .overlay(alignment: .bottom) { Divider() }
         .onAppear { focused = true }
+    }
+}
+
+/// The window keeps the chat's name as its title (Mission Control, the
+/// Window menu), shown only in the middle of the toolbar.
+private struct HiddenTitle: ViewModifier {
+    let title: String
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.navigationTitle(title).toolbar(removing: .title)
+        } else {
+            content.navigationTitle("")
+        }
     }
 }

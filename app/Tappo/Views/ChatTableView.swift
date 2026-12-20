@@ -423,14 +423,27 @@ final class AvatarView: NSView {
         symbol.image = NSImage(systemSymbolName: isGroup ? "person.3.fill" : "person.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: isGroup ? 13 : 17, weight: .regular))
         image.image = AvatarStore.shared.cached(id)
-        image.isHidden = image.image == nil
+        showPhoto(image.image != nil)
+    }
+
+    /// The photo alone, or the placeholder alone: in a translucent toolbar
+    /// the one behind would show through.
+    private func showPhoto(_ shown: Bool) {
+        image.isHidden = !shown
+        if shown {
+            initials.isHidden = true
+            symbol.isHidden = true
+        } else {
+            initials.isHidden = initials.stringValue.isEmpty
+            symbol.isHidden = !initials.stringValue.isEmpty
+        }
     }
 
     /// Shows the cached photo now; fetches it when missing.
     func load(_ id: String, core: TappoCore?, online: Bool) {
         if let cached = AvatarStore.shared.cached(id) {
             image.image = cached
-            image.isHidden = false
+            showPhoto(true)
             return
         }
         loading?.cancel()
@@ -438,7 +451,7 @@ final class AvatarView: NSView {
             guard let fetched = await AvatarStore.shared.load(id, core: core, online: online),
                   let self, self.id == id, !Task.isCancelled else { return }
             self.image.image = fetched
-            self.image.isHidden = false
+            self.showPhoto(true)
         }
     }
 
@@ -450,6 +463,20 @@ final class AvatarView: NSView {
         initials.font = .systemFont(ofSize: bounds.width * 0.38, weight: .semibold)
         let h = ceil(initials.intrinsicContentSize.height)
         initials.frame = NSRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
+    }
+}
+
+/// The list's avatar, for SwiftUI (the conversation header): same photo,
+/// same placeholder.
+struct ChatAvatar: NSViewRepresentable {
+    let chat: ChatSummary
+    let model: AppModel
+
+    func makeNSView(context: Context) -> AvatarView { AvatarView() }
+
+    func updateNSView(_ view: AvatarView, context: Context) {
+        view.configure(title: chat.title, id: chat.id, isGroup: chat.isGroup)
+        view.load(chat.id, core: model.core, online: model.connection == .connected)
     }
 }
 
