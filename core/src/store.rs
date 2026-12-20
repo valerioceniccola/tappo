@@ -243,6 +243,17 @@ impl Store {
             tx.commit()?;
         }
         move_hd_copies(&conn)?;
+        // Communities: the parent of a group and its role in it
+        // (1 a group, 2 the announcements, 3 the general chat).
+        let has_parent: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('chats') WHERE name = 'parent_id'")?
+            .exists([])?;
+        if !has_parent {
+            conn.execute_batch(
+                "ALTER TABLE chats ADD COLUMN parent_id TEXT;
+                 ALTER TABLE chats ADD COLUMN sub_kind INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -354,6 +365,26 @@ impl Store {
     }
 
     /// Creates the chat if needed and applies whichever fields are set.
+    /// Where a group sits in a community: its parent and its role.
+    pub fn set_community(&self, id: &str, parent: Option<&str>, kind: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET parent_id = ?2, sub_kind = ?3 WHERE id = ?1",
+            params![id, parent, kind],
+        )?;
+        Ok(())
+    }
+
+    /// The groups of a community that are on this Mac, announcements first.
+    pub fn community_groups(&self, parent: &str, now: i64) -> rusqlite::Result<Vec<ChatSummary>> {
+        let sql = format!(
+            "{} WHERE parent_id = ?1 AND hidden = 0 ORDER BY sub_kind = 2 DESC, last_ts DESC",
+            Self::chat_select()
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map([parent], |r| Self::chat_from_row(r, now))?;
+        rows.collect()
+    }
+
     pub fn upsert_chat(&self, meta: &ChatMeta) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT INTO chats (id, is_group) VALUES (?1, ?2) ON CONFLICT(id) DO NOTHING",
@@ -821,7 +852,8 @@ impl Store {
     fn chat_select() -> String {
         format!(
             "SELECT id, name, is_group, last_ts, last_preview, last_from_me, unread, pinned,
-                    muted_until, archived, last_status, hidden
+                    muted_until, archived, last_status, hidden, parent_id, sub_kind,
+                    (SELECT NULLIF(p.title, '') FROM chats p WHERE p.id = parent_id) AS community
              FROM (SELECT c.*,
                           CASE WHEN c.is_group THEN COALESCE(NULLIF(c.title, ''), {name})
                           -- One-to-one: the address-book name wins; a title that is
@@ -842,7 +874,15 @@ impl Store {
         let id: String = r.get(0)?;
         let title: Option<String> = r.get(1)?;
         let muted_until: i64 = r.get(8)?;
+        let community_id: Option<String> = r.get(12)?;
+        let is_announcement = r.get::<_, i64>(13)? == 2;
+        let community_title: Option<String> = r.get(14)?;
+        // The announcement group goes by its community's name, as in WhatsApp.
+        let title = if is_announcement { community_title.clone().or(title) } else { title };
         Ok(ChatSummary {
+            community_id,
+            community_title,
+            is_announcement,
             title: title.unwrap_or_else(|| fallback_title(&id)),
             id,
             is_group: r.get(2)?,

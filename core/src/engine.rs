@@ -122,6 +122,11 @@ impl TappoCore {
         Ok(store.chats(false, (!q.is_empty()).then_some(q), now())?)
     }
 
+    /// The groups of a community on this Mac, announcements first.
+    pub fn community_groups(&self, community_id: String) -> Result<Vec<ChatSummary>, CoreError> {
+        Ok(self.inner.store.lock().unwrap().community_groups(&community_id, now())?)
+    }
+
     pub fn chat(&self, chat_id: String) -> Result<Option<ChatSummary>, CoreError> {
         Ok(self.inner.store.lock().unwrap().chat(&chat_id, now())?)
     }
@@ -1453,13 +1458,20 @@ impl Inner {
             let store = self.store.lock().unwrap();
             for g in groups {
                 let parent = g.is_parent_group();
+                let id = g.id.to_non_ad_string();
+                let community = g.parent_group_jid().map(|p| p.to_non_ad_string());
+                let kind = if community.is_none() { 0 }
+                    else if g.is_default_sub_group() { 2 }
+                    else if g.is_general_chat() { 3 }
+                    else { 1 };
                 let _ = store.upsert_chat(&ChatMeta {
-                    id: g.id.to_non_ad_string(),
+                    id: id.clone(),
                     title: g.subject,
                     is_group: true,
                     hidden: Some(parent),
                     ..Default::default()
                 });
+                let _ = store.set_community(&id, community.as_deref(), kind);
             }
         }
         self.listener.on_chats_changed();

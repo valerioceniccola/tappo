@@ -15,6 +15,11 @@ pub struct ChatSummary {
     pub archived: bool,
     /// Status of the chat's last message; meaningful when it is ours.
     pub last_message_status: MessageStatus,
+    /// The community a group belongs to, and its name, when it does.
+    pub community_id: Option<String>,
+    pub community_title: Option<String>,
+    /// The community's announcement group: shown under the community's name.
+    pub is_announcement: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
