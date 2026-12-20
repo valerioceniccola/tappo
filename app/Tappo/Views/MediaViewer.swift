@@ -41,6 +41,7 @@ struct MediaViewer: View {
     @State private var baseScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var baseOffset: CGSize = .zero
+    @State private var rotation: Double = 0
 
     init(request: ViewerRequest) {
         self.request = request
@@ -56,12 +57,15 @@ struct MediaViewer: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.95)
+            // Clicking the dark around the photo closes, as in Telegram.
+            Color.black.opacity(0.86)
                 .contentShape(Rectangle())
+                .onTapGesture { close() }
             content
-                .padding(.horizontal, 70)
-                .padding(.top, 64)
-                .padding(.bottom, current.text?.isEmpty == false ? 70 : 24)
+                .rotationEffect(.degrees(rotation))
+                .padding(.horizontal, 110)
+                .padding(.top, 50)
+                .padding(.bottom, current.text?.isEmpty == false ? 130 : 96)
             VStack(spacing: 0) {
                 topBar
                 Spacer()
@@ -70,16 +74,16 @@ struct MediaViewer: View {
                         .foregroundStyle(.white)
                         .lineLimit(3)
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 80)
-                        .padding(.bottom, 20)
+                        .padding(.horizontal, 120)
+                        .padding(.bottom, 10)
                 }
+                bottomBar
             }
             HStack {
                 arrow("chevron.left", enabled: index > 0) { move(-1) }
                 Spacer()
                 arrow("chevron.right", enabled: index < request.items.count - 1) { move(1) }
             }
-            .padding(.horizontal, 16)
         }
         .background(KeyCatcher { key in
             switch key {
@@ -91,7 +95,6 @@ struct MediaViewer: View {
         })
         .task(id: current.id) { await load() }
         .onDisappear { player?.pause() }
-        .transition(.opacity)
     }
 
     @ViewBuilder
@@ -138,9 +141,28 @@ struct MediaViewer: View {
         }
     }
 
+    /// The counter, and a close button for who doesn't know Esc.
     private var topBar: some View {
-        HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack {
+            Spacer()
+            if request.items.count > 1 {
+                Text("\(index + 1) di \(request.items.count)")
+                    .font(.callout.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+                Spacer()
+            }
+        }
+        .overlay(alignment: .trailing) {
+            barButton("xmark", "Chiudi (Esc)") { close() }.padding(.trailing, 20)
+        }
+        .padding(.top, 14)
+    }
+
+    /// Who sent it and when on the left; what to do with it on the right.
+    private var bottomBar: some View {
+        HStack(spacing: 10) {
+            SenderAvatar(message: current, name: senderName, model: model)
+                .frame(width: 36, height: 36)
+            VStack(alignment: .leading, spacing: 1) {
                 Text(senderName).font(.headline)
                 Text(Date(timeIntervalSince1970: TimeInterval(current.timestamp))
                     .formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "it_IT"))))
@@ -148,8 +170,14 @@ struct MediaViewer: View {
                     .opacity(0.7)
             }
             Spacer()
-            if request.items.count > 1 {
-                Text("\(index + 1) di \(request.items.count)").font(.callout).opacity(0.7)
+            if !isVideo {
+                barButton("minus.magnifyingglass", "Rimpicciolisci") { zoom(by: 1 / 1.5) }
+                    .disabled(scale <= 1)
+                barButton("plus.magnifyingglass", "Ingrandisci") { zoom(by: 1.5) }
+                    .disabled(scale >= 6)
+                barButton("rotate.left", "Ruota") {
+                    withAnimation(.easeOut(duration: 0.2)) { rotation -= 90 }
+                }
             }
             barButton("square.and.arrow.down", "Salva nei Download") {
                 if let path { MediaActions.saveToDownloads(path: path, suggestedName: current.media?.fileName) }
@@ -160,12 +188,31 @@ struct MediaViewer: View {
                 close()
                 model.forwarding = m
             }
-            barButton("xmark", "Chiudi (Esc)") { close() }
+            Menu {
+                if !isVideo, let image {
+                    Button("Copia immagine") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.writeObjects([image])
+                    }
+                }
+                if let path {
+                    Button("Mostra nel Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                    }
+                }
+                Button("Chiudi") { close() }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium)).frame(width: 30, height: 30)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Altro")
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(.black.opacity(0.35))
+        .padding(.horizontal, 24)
+        .padding(.bottom, 22)
     }
 
     private var senderName: String {
@@ -187,10 +234,10 @@ struct MediaViewer: View {
     private func arrow(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(.white.opacity(0.12)))
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(.white.opacity(0.8))
+                .frame(width: 90, height: 160)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0)
@@ -202,6 +249,14 @@ struct MediaViewer: View {
         scale = 1; baseScale = 1; offset = .zero; baseOffset = .zero
     }
 
+    private func zoom(by factor: CGFloat) {
+        withAnimation(.easeOut(duration: 0.15)) {
+            scale = min(6, max(1, scale * factor))
+            baseScale = scale
+            if scale == 1 { offset = .zero; baseOffset = .zero }
+        }
+    }
+
     private func move(_ delta: Int) {
         let next = index + delta
         guard next >= 0, next < request.items.count else { return }
@@ -211,6 +266,7 @@ struct MediaViewer: View {
         path = nil
         failed = false
         resetZoom()
+        rotation = 0
         index = next
     }
 
@@ -221,7 +277,7 @@ struct MediaViewer: View {
 
     private func close() {
         player?.pause()
-        withAnimation(.easeOut(duration: 0.15)) { model.viewer = nil }
+        model.viewer = nil
     }
 
     private func load() async {
@@ -303,5 +359,77 @@ private struct PlayerView: NSViewRepresentable {
     static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
         view.player?.pause()
         view.player = nil
+    }
+}
+
+/// The sender's photo in the viewer, from the same store as the chat list.
+private struct SenderAvatar: NSViewRepresentable {
+    let message: ChatMessage
+    let name: String
+    let model: AppModel
+
+    func makeNSView(context: Context) -> AvatarView { AvatarView() }
+
+    func updateNSView(_ view: AvatarView, context: Context) {
+        // Own photo isn't known here: "Tu" gets the initials placeholder.
+        let id = message.fromMe ? "me" : (message.senderId.isEmpty ? message.chatId : message.senderId)
+        view.configure(title: name, id: id, isGroup: false)
+        if !message.fromMe { view.load(id, core: model.core, online: model.connection == .connected) }
+    }
+}
+
+/// The viewer's own window: borderless, over the whole screen Tappo is on
+/// (the menu bar stays), dark and see-through, like Telegram's.
+@MainActor
+final class ViewerWindow {
+    static let shared = ViewerWindow()
+    private var window: NSWindow?
+    private weak var parent: NSWindow?
+
+    private final class Panel: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { false }
+    }
+
+    func show(_ request: ViewerRequest, model: AppModel, over parent: NSWindow?) {
+        let screen = parent?.screen ?? NSScreen.main
+        guard let screen else { return }
+        let full = screen.frame, visible = screen.visibleFrame
+        // Down to the bottom edge (over the Dock), up to the menu bar.
+        let frame = NSRect(x: full.minX, y: full.minY, width: full.width, height: visible.maxY - full.minY)
+        let root = MediaViewer(request: request).id(request.id).environment(model)
+        let w = window ?? {
+            let w = Panel(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.hasShadow = false
+            w.isReleasedWhenClosed = false
+            w.level = NSWindow.Level(rawValue: NSWindow.Level.dock.rawValue + 1)
+            w.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace, .transient]
+            w.animationBehavior = .none
+            return w
+        }()
+        window = w
+        self.parent = parent
+        w.contentView = NSHostingView(rootView: root)
+        w.setFrame(frame, display: true)
+        if !w.isVisible {
+            w.alphaValue = 0
+            w.makeKeyAndOrderFront(nil)
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.15; w.animator().alphaValue = 1 }
+        } else {
+            w.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func hide() {
+        guard let w = window, w.isVisible else { return }
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; w.animator().alphaValue = 0 }, completionHandler: {
+            MainActor.assumeIsolated {
+                w.orderOut(nil)
+                w.contentView = nil
+                self.parent?.makeKeyAndOrderFront(nil)
+            }
+        })
     }
 }

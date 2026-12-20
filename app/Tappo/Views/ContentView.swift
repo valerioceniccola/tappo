@@ -81,9 +81,11 @@ struct MainView: View {
                 .hidden()
             }
         }
-        .overlay {
+        .onChange(of: model.viewer?.id) {
             if let request = model.viewer {
-                MediaViewer(request: request).id(request.id)
+                ViewerWindow.shared.show(request, model: model, over: NSApp.mainWindow ?? NSApp.keyWindow)
+            } else {
+                ViewerWindow.shared.hide()
             }
         }
         .sheet(item: $model.forwarding) { message in
