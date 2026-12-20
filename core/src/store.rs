@@ -608,6 +608,21 @@ impl Store {
         out
     }
 
+    /// Removes a chat's messages; with `remove_chat`, the chat too.
+    pub fn clear_chat(&self, chat_id: &str, remove_chat: bool) -> rusqlite::Result<()> {
+        self.conn.execute("DELETE FROM messages WHERE chat_id = ?1", [chat_id])?;
+        self.conn.execute("DELETE FROM reactions WHERE chat_id = ?1", [chat_id])?;
+        if remove_chat {
+            self.conn.execute("DELETE FROM chats WHERE id = ?1", [chat_id])?;
+        } else {
+            self.conn.execute(
+                "UPDATE chats SET last_preview = NULL, unread = 0 WHERE id = ?1",
+                [chat_id],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn clear_all(&self) -> rusqlite::Result<()> {
         self.conn.execute_batch(
             "DELETE FROM messages; DELETE FROM chats; DELETE FROM reactions;
@@ -767,6 +782,20 @@ mod tests {
         s.set_contact_name("39333@s.whatsapp.net", "Michele S.").unwrap();
         assert_eq!(s.chat("39333@s.whatsapp.net", 0).unwrap().unwrap().title, "Michele S.");
         assert_eq!(s.chats(false, Some("Michele"), 0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn clear_and_delete_chat() {
+        let s = Store::open_in_memory().unwrap();
+        for (chat, id) in [("1@s.whatsapp.net", "A"), ("2@s.whatsapp.net", "B")] {
+            s.insert_message(&NewMessage { chat_id: chat.into(), id: id.into(), timestamp: 5, text: Some("x".into()), ..Default::default() }, true).unwrap();
+        }
+        s.clear_chat("1@s.whatsapp.net", false).unwrap();
+        assert!(s.messages("1@s.whatsapp.net", None, 10).unwrap().is_empty());
+        let chat = s.chat("1@s.whatsapp.net", 0).unwrap().unwrap();
+        assert_eq!((chat.unread_count, chat.last_message_preview), (0, None));
+        s.clear_chat("2@s.whatsapp.net", true).unwrap();
+        assert!(s.chat("2@s.whatsapp.net", 0).unwrap().is_none());
     }
 
     #[test]

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ChatListView: View {
     @Environment(AppModel.self) private var model
+    @State private var confirm: PendingChatAction?
 
     var body: some View {
         @Bindable var model = model
@@ -20,6 +21,7 @@ struct ChatListView: View {
                 ForEach(model.chats) { chat in
                     ChatRow(chat: chat)
                         .tag(chat.id)
+                        .contextMenu { ChatMenu(chat: chat, confirm: $confirm) }
                 }
             }
             .listStyle(.sidebar)
@@ -29,6 +31,11 @@ struct ChatListView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+        .confirmationDialog(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { pending in
+            Button(pending.button, role: .destructive) { model.chatAction(pending.chatId, pending.action) }
+        } message: { pending in
+            Text(pending.message)
         }
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "Cerca")
         .modifier(SearchShortcut())
@@ -52,6 +59,62 @@ private struct SearchShortcut: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// A destructive chat action waiting for confirmation.
+struct PendingChatAction: Identifiable {
+    let chatId: String
+    let action: ChatAction
+    let title: String
+    let message: String
+    let button: String
+    var id: String { chatId + title }
+}
+
+/// Right-click menu of a chat, like WhatsApp desktop; changes go to the phone too.
+private struct ChatMenu: View {
+    @Environment(AppModel.self) private var model
+    let chat: ChatSummary
+    @Binding var confirm: PendingChatAction?
+
+    var body: some View {
+        if chat.unreadCount > 0 {
+            Button("Segna come già letto") { model.chatAction(chat.id, .markRead) }
+        } else {
+            Button("Segna come da leggere") { model.chatAction(chat.id, .markUnread) }
+        }
+        Button(chat.pinned ? "Rimuovi dai fissati" : "Fissa chat") {
+            model.chatAction(chat.id, chat.pinned ? .unpin : .pin)
+        }
+        if chat.muted {
+            Button("Riattiva notifiche") { model.chatAction(chat.id, .unmute) }
+        } else {
+            Menu("Silenzia notifiche") {
+                Button("8 ore") { mute(hours: 8) }
+                Button("1 settimana") { mute(hours: 24 * 7) }
+                Button("Sempre") { model.chatAction(chat.id, .mute(until: -1)) }
+            }
+        }
+        Button(chat.archived ? "Rimuovi dall'archivio" : "Archivia chat") {
+            model.chatAction(chat.id, chat.archived ? .unarchive : .archive)
+        }
+        Divider()
+        Button("Svuota chat…") {
+            confirm = PendingChatAction(chatId: chat.id, action: .clear, title: "Svuotare \(chat.title)?",
+                                        message: "I messaggi verranno eliminati su questo Mac e sul telefono.",
+                                        button: "Svuota chat")
+        }
+        Button("Elimina chat…", role: .destructive) {
+            confirm = PendingChatAction(chatId: chat.id, action: .delete, title: "Eliminare \(chat.title)?",
+                                        message: "La chat e i suoi messaggi verranno eliminati su questo Mac e sul telefono.",
+                                        button: "Elimina chat")
+        }
+    }
+
+    private func mute(hours: Int) {
+        let until = Int64(Date().timeIntervalSince1970) + Int64(hours * 3600)
+        model.chatAction(chat.id, .mute(until: until))
     }
 }
 

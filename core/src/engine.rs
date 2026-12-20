@@ -174,6 +174,55 @@ impl TappoCore {
         Ok(path.to_string_lossy().into_owned())
     }
 
+    /// Applies a chat-list action here at once, then syncs it to the phone.
+    pub fn chat_action(&self, chat_id: String, action: ChatAction) -> Result<(), CoreError> {
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        {
+            let store = self.inner.store.lock().unwrap();
+            let mut meta = ChatMeta { id: chat_id.clone(), is_group: jid.is_group(), ..Default::default() };
+            match action {
+                ChatAction::MarkRead => meta.unread = Some(0),
+                ChatAction::MarkUnread => meta.unread = Some(1),
+                ChatAction::Pin => meta.pinned = Some(true),
+                ChatAction::Unpin => meta.pinned = Some(false),
+                ChatAction::Mute { until } => meta.muted_until = Some(until),
+                ChatAction::Unmute => meta.muted_until = Some(0),
+                ChatAction::Archive => meta.archived = Some(true),
+                ChatAction::Unarchive => meta.archived = Some(false),
+                ChatAction::Delete => store.clear_chat(&chat_id, true)?,
+                ChatAction::Clear => store.clear_chat(&chat_id, false)?,
+            }
+            if !matches!(action, ChatAction::Delete | ChatAction::Clear) {
+                store.upsert_chat(&meta)?;
+            }
+        }
+        self.inner.listener.on_chats_changed();
+        self.inner.notify_chat(&chat_id);
+
+        let Some(client) = self.inner.client.lock().unwrap().clone() else { return Ok(()) };
+        self.rt.spawn(async move {
+            let actions = client.chat_actions();
+            #[allow(deprecated)]
+            let result = match action {
+                ChatAction::MarkRead => actions.mark_chat_as_read(&jid, true, None).await,
+                ChatAction::MarkUnread => actions.mark_chat_as_read(&jid, false, None).await,
+                ChatAction::Pin => actions.pin_chat(&jid).await,
+                ChatAction::Unpin => actions.unpin_chat(&jid).await,
+                ChatAction::Mute { until } if until < 0 => actions.mute_chat(&jid).await,
+                ChatAction::Mute { until } => actions.mute_chat_until(&jid, until * 1000).await,
+                ChatAction::Unmute => actions.unmute_chat(&jid).await,
+                ChatAction::Archive => actions.archive_chat(&jid, None).await,
+                ChatAction::Unarchive => actions.unarchive_chat(&jid, None).await,
+                ChatAction::Delete => actions.delete_chat(&jid, true, None).await,
+                ChatAction::Clear => actions.clear_chat(&jid, false, true, None).await,
+            };
+            if let Err(e) = result {
+                log(&format!("chat action {action:?} failed: {e}"));
+            }
+        });
+        Ok(())
+    }
+
     /// Tells the sender we listened to their voice note (as privacy allows).
     pub fn mark_played(&self, chat_id: String, message_id: String) {
         let Ok(chat) = chat_id.parse::<Jid>() else { return };

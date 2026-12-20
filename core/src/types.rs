@@ -184,3 +184,21 @@ pub trait CoreListener: Send + Sync {
     /// History sync progress, 0–100.
     fn on_sync_progress(&self, percent: u32);
 }
+
+/// What the chat list's context menu can do; synced to the phone.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum ChatAction {
+    MarkRead,
+    MarkUnread,
+    Pin,
+    Unpin,
+    /// Unix seconds; -1 mutes for ever.
+    Mute { until: i64 },
+    Unmute,
+    Archive,
+    Unarchive,
+    /// Removes the chat and its messages.
+    Delete,
+    /// Removes the messages, keeps the chat.
+    Clear,
+}

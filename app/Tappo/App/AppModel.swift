@@ -118,6 +118,15 @@ final class AppModel {
         }
     }
 
+    func chatAction(_ chatId: String, _ action: ChatAction) {
+        if action == .delete && selectedChatId == chatId { selectedChatId = nil }
+        do {
+            try core?.chatAction(chatId: chatId, action: action)
+        } catch {
+            NSSound.beep()
+        }
+    }
+
     /// Reacts with `emoji`; choosing the reaction already there removes it.
     func react(to message: ChatMessage, with emoji: String) {
         let value = message.myReaction == emoji ? "" : emoji
