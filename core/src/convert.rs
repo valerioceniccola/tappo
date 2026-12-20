@@ -197,6 +197,18 @@ fn non_empty(b: &Option<Vec<u8>>) -> Option<Vec<u8>> {
 }
 
 /// Media details and link preview of a stored message, for display.
+/// 0 not forwarded, 1 forwarded, 2 forwarded many times (WhatsApp's
+/// threshold is a forwarding score of 5).
+pub fn forwarded(message: &wa::Message) -> u8 {
+    use whatsapp_rust::wacore::proto_helpers::MessageExt;
+    let Some(ctx) = message.get_base_message().context_info() else { return 0 };
+    match (ctx.is_forwarded, ctx.forwarding_score) {
+        (_, Some(score)) if score >= 5 => 2,
+        (Some(true), _) => 1,
+        _ => 0,
+    }
+}
+
 pub fn details(message: &wa::Message) -> (Option<MediaInfo>, Option<LinkPreview>) {
     let m = message.get_base_message();
     let media = if let Some(i) = m.image_message.as_option() {

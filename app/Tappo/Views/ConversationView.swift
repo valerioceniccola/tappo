@@ -6,7 +6,7 @@ struct ConversationView: View {
     @Environment(AppModel.self) private var model
     let chatId: String
 
-    @State private var messages: [ChatMessage] = []
+    @State private var messages: [ChatMessage]
     @State private var hasOlder = true
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
@@ -15,12 +15,25 @@ struct ConversationView: View {
     /// Upper bound on what stays in memory for an open chat.
     private let maxLoaded = 600
 
-    @State private var loaded = false
+    @State private var loaded: Bool
     @State private var atBottom = true
     @State private var unseen = 0
     @State private var pendingAnchor: String?
     @State private var askedPhone = false
     @State private var phoneGaveUp = false
+
+    /// The first page is read here, before the first frame: the query takes a
+    /// few milliseconds, and the chat then appears already filled and at the
+    /// bottom instead of empty for a frame and laid out twice.
+    init(chatId: String, core: TappoCore?, revision: Int) {
+        self.chatId = chatId
+        let first = FirstPages.page(chatId, revision: revision) {
+            (try? core?.messages(chatId: chatId, beforeTimestamp: nil, limit: 40)) ?? []
+        }
+        _messages = State(initialValue: first)
+        _loaded = State(initialValue: !first.isEmpty)
+        _hasOlder = State(initialValue: first.count >= 40)
+    }
 
     var body: some View {
         let chat = model.selectedChat
@@ -127,7 +140,8 @@ struct ConversationView: View {
         .toolbarBackground(Palette.incoming, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
         .onAppear {
-            reload()
+            if !loaded { reload() }
+            if messages.count < 15 { askPhone() }
             composerFocused = true
         }
         .onChange(of: model.revision(of: chatId)) { reload() }
@@ -150,13 +164,24 @@ struct ConversationView: View {
 
     private func reload() {
         let count = min(max(Int(pageSize), messages.count), maxLoaded)
+        #if DEBUG
+        let t0 = CFAbsoluteTimeGetCurrent()
+        #endif
         messages = (try? model.core?.messages(chatId: chatId, beforeTimestamp: nil, limit: UInt32(count))) ?? []
+        #if DEBUG
+        let t1 = CFAbsoluteTimeGetCurrent()
+        if model.benchStart > 0 {
+            let start = model.benchStart
+            DispatchQueue.main.async {
+                let t2 = CFAbsoluteTimeGetCurrent()
+                FileHandle.standardError.write("[bench] query \(Int((t1 - t0) * 1000)) ms, select→query \(Int((t0 - start) * 1000)) ms, select→next runloop \(Int((t2 - start) * 1000)) ms, \(messages.count) msgs, mem \(memoryFootprint() / 1_048_576) MB\n".data(using: .utf8)!)
+            }
+        }
+        #endif
         if messages.count < count { hasOlder = false }
         if !loaded {
             // Let the first layout settle at the bottom before showing it.
             DispatchQueue.main.async { loaded = true }
-            // WhatsApp's first sync skips many chats: ask the phone for them.
-            if messages.count < 15 { askPhone() }
         }
     }
 
@@ -286,5 +311,26 @@ struct ComposerView: View {
     private func send() {
         guard canSend else { return }
         onSend()
+    }
+}
+
+/// The last page of the few most recent chats, so reopening one (and SwiftUI
+/// re-creating the view, which it does often) costs no query. Small on purpose.
+@MainActor
+enum FirstPages {
+    private static var entries: [(chat: String, revision: Int, page: [ChatMessage])] = []
+
+    static func page(_ chat: String, revision: Int, load: () -> [ChatMessage]) -> [ChatMessage] {
+        if let i = entries.firstIndex(where: { $0.chat == chat }) {
+            let entry = entries.remove(at: i)
+            if entry.revision == revision {
+                entries.append(entry)
+                return entry.page
+            }
+        }
+        let page = load()
+        entries.append((chat, revision, page))
+        if entries.count > 5 { entries.removeFirst() }
+        return page
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Observation
 
 enum ChatFilter: String, CaseIterable, Identifiable {
@@ -30,6 +31,8 @@ final class AppModel {
     }
     var syncProgress: UInt32?
     var replyingTo: ChatMessage?
+    /// The message whose "forward to…" sheet is open.
+    var forwarding: ChatMessage?
     var startupError: String?
     /// Bumped when a chat's messages change; the open conversation watches it.
     private(set) var messageRevisions: [String: Int] = [:]
@@ -60,6 +63,15 @@ final class AppModel {
         #if DEBUG
         // Development aid: `-TappoOpenChat <id>` opens a chat at launch.
         if let id = UserDefaults.standard.string(forKey: "TappoOpenChat") { selectedChatId = id }
+        // `-TappoSnapshot <png>` renders the open chat's last bubbles to a file
+        // (works with the screen locked, where screenshots don't).
+        if let path = UserDefaults.standard.string(forKey: "TappoSnapshot") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.snapshot(to: path) }
+        }
+        // `-TappoBenchSwitch YES` opens the first 10 chats in turn and logs timings.
+        if UserDefaults.standard.bool(forKey: "TappoBenchSwitch") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.benchSwitch(0) }
+        }
         #endif
         core?.start()
         // Old media also expire while the app stays open.
@@ -68,6 +80,49 @@ final class AppModel {
         }
         notifier.requestPermission()
     }
+
+    #if DEBUG
+    private func snapshot(to path: String) {
+        guard let id = selectedChatId,
+              let messages = try? core?.messages(chatId: id, beforeTimestamp: nil, limit: 14) else { return }
+        let isGroup = chats.first { $0.id == id }?.isGroup ?? id.hasSuffix("@g.us")
+        MessageBubble.useFixedWidth(530)
+        let view = VStack(spacing: 2) {
+            ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
+                MessageBubble(message: m, isGroup: isGroup,
+                              showSender: i == 0 || messages[i - 1].senderId != m.senderId, onReply: {},
+                              previewHover: i == messages.count - 1)
+            }
+        }
+        .padding(16)
+        .frame(width: 760)
+        .background(Palette.conversationBackground)
+        .environment(self)
+        .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        if let image = renderer.cgImage {
+            let rep = NSBitmapImageRep(cgImage: image)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
+        NSApp.terminate(nil)
+    }
+
+    var benchStart: CFAbsoluteTime = 0
+    private func benchSwitch(_ n: Int) {
+        guard n < 20, !chats.isEmpty else { return }
+        let start = CFAbsoluteTimeGetCurrent()
+        selectedChatId = chats[n % min(10, chats.count)].id
+        // Two hops: the view update, layout and commit all happen in between.
+        DispatchQueue.main.async {
+            DispatchQueue.main.async {
+                let ms = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
+                FileHandle.standardError.write("[switch] \(ms) ms, mem \(memoryFootprint() / 1_048_576) MB\n".data(using: .utf8)!)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.benchSwitch(n + 1) }
+    }
+    #endif
 
     /// Pushes the cache size and retention from Settings to the core.
     func applyMediaPolicy() {
@@ -115,6 +170,18 @@ final class AppModel {
             replyingTo = nil
         } catch {
             NSSound.beep()
+        }
+    }
+
+    func forward(_ message: ChatMessage, to chats: [String]) {
+        guard !chats.isEmpty else { return }
+        let core = core
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try core?.forwardMessage(chatId: message.chatId, messageId: message.id, to: chats)
+            } catch {
+                DispatchQueue.main.async { NSSound.beep() }
+            }
         }
     }
 

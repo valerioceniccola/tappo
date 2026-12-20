@@ -353,6 +353,69 @@ impl TappoCore {
         Ok(())
     }
 
+    /// Forwards a stored message to other chats, marked "forwarded". Media is
+    /// relayed from WhatsApp's servers, not uploaded again. Each copy shows
+    /// up at once as pending.
+    pub fn forward_message(&self, chat_id: String, message_id: String, to: Vec<String>) -> Result<(), CoreError> {
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        let (raw, _) = self
+            .inner
+            .store
+            .lock()
+            .unwrap()
+            .raw_message(&chat_id, &message_id)?
+            .ok_or_else(|| CoreError::MediaUnavailable(message_id.clone()))?;
+        let original = protobuf_codec::message_decode(&raw).map_err(|_| CoreError::MediaUnavailable(message_id.clone()))?;
+        let prepared = {
+            use whatsapp_rust::wacore::proto_helpers::MessageExt;
+            original.get_base_message().prepare_for_forward()
+        };
+        let Parsed::Content(content) = convert::parse(&prepared) else {
+            return Err(CoreError::MediaUnavailable(message_id));
+        };
+        let own = client.pn().map(|j| j.to_non_ad_string()).unwrap_or_default();
+        for target in to {
+            let Ok(jid) = target.parse::<Jid>() else { continue };
+            let temp_id = format!("tappo-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos());
+            self.inner.store.lock().unwrap().insert_message(
+                &NewMessage {
+                    chat_id: target.clone(),
+                    id: temp_id.clone(),
+                    sender_id: own.clone(),
+                    from_me: true,
+                    timestamp: now(),
+                    kind: content.kind,
+                    text: content.text.clone(),
+                    status: MessageStatus::Pending,
+                    raw: Some(protobuf_codec::message_to_vec(&prepared)),
+                    ..Default::default()
+                },
+                false,
+            )?;
+            self.inner.notify_chat(&target);
+            let inner = self.inner.clone();
+            let client = client.clone();
+            let message = prepared.clone();
+            self.rt.spawn(async move {
+                let result = client.send_message(jid, message).await;
+                {
+                    let store = inner.store.lock().unwrap();
+                    match result {
+                        Ok(sent) => {
+                            let _ = store.confirm_sent(&target, &temp_id, &sent.message_id.to_string());
+                        }
+                        Err(e) => {
+                            log(&format!("forward failed: {e}"));
+                            let _ = store.set_status(&target, &temp_id, MessageStatus::Failed);
+                        }
+                    }
+                }
+                inner.notify_chat(&target);
+            });
+        }
+        Ok(())
+    }
+
     /// Reacts to a message; an empty `emoji` removes our reaction. Shown at
     /// once, then sent.
     pub fn send_reaction(&self, chat_id: String, message_id: String, emoji: String) -> Result<(), CoreError> {
@@ -838,6 +901,7 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
         my_reaction: None,
         media: None,
         link_preview: None,
+        forwarded: 0,
     }
 }
 

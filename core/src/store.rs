@@ -55,6 +55,7 @@ impl RowMessage {
             let (media, link) = crate::convert::details(&proto);
             msg.media = media;
             msg.link_preview = link;
+            msg.forwarded = crate::convert::forwarded(&proto);
         }
         msg
     }
@@ -536,7 +537,9 @@ impl Store {
                     (SELECT r.emoji FROM reactions r
                       WHERE r.chat_id = m.chat_id AND r.message_id = m.id
                         AND r.sender_id = (SELECT value FROM meta WHERE key = 'own_jid')),
-                    CASE WHEN m.kind <> 0 OR m.text LIKE '%http%' OR m.text LIKE '%www.%' THEN m.raw END
+                    CASE WHEN m.kind <> 0 OR m.text LIKE '%http%' OR m.text LIKE '%www.%'
+                              -- ContextInfo.isForwarded = true, as encoded
+                              OR instr(m.raw, X'B00101') > 0 THEN m.raw END
              FROM messages m
              LEFT JOIN messages q ON q.chat_id = m.chat_id AND q.id = m.reply_to_id
              WHERE m.chat_id = ?1 AND m.ts < ?2
@@ -569,6 +572,7 @@ impl Store {
                     my_reaction: r.get(16)?,
                     media: None,
                     link_preview: None,
+                    forwarded: 0,
                 }})
             },
         )?;

@@ -46,6 +46,8 @@ pub struct ChatMessage {
     pub media: Option<MediaInfo>,
     /// The preview card WhatsApp attaches to a message with a link.
     pub link_preview: Option<LinkPreview>,
+    /// 0 not forwarded, 1 forwarded, 2 forwarded many times.
+    pub forwarded: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]

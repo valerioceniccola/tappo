@@ -5,6 +5,8 @@ struct MessageBubble: View {
     let isGroup: Bool
     let showSender: Bool
     let onReply: () -> Void
+    /// Development snapshots only: draws the hover actions as if under the mouse.
+    var previewHover = false
 
     @AppStorage(Prefs.textSize) private var textSize = 13.0
 
@@ -16,7 +18,7 @@ struct MessageBubble: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
-            if message.fromMe { reactButton }
+            if message.fromMe { hoverActions }
             VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -6) {
                 bubble
                 if !message.reactions.isEmpty {
@@ -27,16 +29,14 @@ struct MessageBubble: View {
                         }
                 }
             }
-            if !message.fromMe { reactButton }
+            if !message.fromMe { hoverActions }
         }
         // Bubbles hug their text, up to about 70% of the conversation width.
-        .containerRelativeFrame(.horizontal, alignment: message.fromMe ? .trailing : .leading) { width, _ in
-            width * 0.7
-        }
+        .modifier(BubbleWidth(fromMe: message.fromMe))
         .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
         .padding(.top, showSender ? 6 : 0)
         .padding(.bottom, message.reactions.isEmpty ? 0 : 4)
-        .onHover { hovering = $0 }
+        .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
         .contextMenu {
             if !message.deleted {
                 Menu("Reagisci") {
@@ -47,6 +47,7 @@ struct MessageBubble: View {
                     }
                 }
                 Button("Rispondi", action: onReply)
+                Button("Inoltra…") { model.forwarding = message }
                 if let text = message.text {
                     Button("Copia") {
                         NSPasteboard.general.clearContents()
@@ -57,20 +58,52 @@ struct MessageBubble: View {
         }
     }
 
-    @ViewBuilder
-    private var reactButton: some View {
-        if !message.deleted {
-            Button {
-                pickerShown = true
-            } label: {
-                Image(systemName: "face.smiling")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.secondary)
-                    .padding(5)
-                    .background(Circle().fill(Palette.incoming))
+    /// React, reply and forward, beside the bubble on the empty side. Built
+    /// only under the mouse (dozens of hidden buttons slowed opening a chat);
+    /// the room they need is always kept, so nothing moves.
+    private var hoverActions: some View {
+        ZStack {
+            Color.clear.frame(width: 88, height: 1)
+            if (hovering || pickerShown || previewHover) && !message.deleted {
+                HStack(spacing: 4) {
+                    if message.fromMe { forwardButton; replyButton; reactButton } else { reactButton; replyButton; forwardButton }
+                }
+                .transition(.opacity)
             }
+        }
+    }
+
+    private func roundIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(Palette.incoming).shadow(color: .black.opacity(0.15), radius: 1, y: 1))
+            .contentShape(Circle())
+    }
+
+    private var replyButton: some View {
+        Button(action: onReply) { roundIcon("arrowshape.turn.up.left") }
             .buttonStyle(.plain)
-            .opacity(hovering || pickerShown ? 1 : 0)
+            .help("Rispondi")
+            .accessibilityLabel("Rispondi")
+    }
+
+    private var forwardButton: some View {
+        Button { model.forwarding = message } label: { roundIcon("arrowshape.turn.up.right") }
+            .buttonStyle(.plain)
+            .help("Inoltra")
+            .accessibilityLabel("Inoltra")
+    }
+
+    private var reactButton: some View {
+        Button {
+            pickerShown = true
+        } label: {
+            roundIcon("face.smiling")
+        }
+            .buttonStyle(.plain)
+            .help("Reagisci")
             .accessibilityLabel("Reagisci")
             .popover(isPresented: $pickerShown, arrowEdge: .top) {
                 HStack(spacing: 4) {
@@ -89,15 +122,21 @@ struct MessageBubble: View {
                 }
                 .padding(8)
             }
-        }
     }
 
     private var bubble: some View {
-        BubbleStack(spacing: 4) {
+        BubbleStack(spacing: 4, key: "\(message.id)|\(message.text?.count ?? 0)|\(message.edited)|\(message.reactions ?? "")|\(message.media?.cachedPath != nil)|\(textSize)") {
             if isGroup && showSender && !message.fromMe {
                 Text(senderLabel)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Palette.tint(for: message.senderId))
+            }
+            if message.forwarded > 0 && !message.deleted {
+                Label(message.forwarded > 1 ? "Inoltrato molte volte" : "Inoltrato",
+                      systemImage: message.forwarded > 1 ? "arrowshape.turn.up.right.2" : "arrowshape.turn.up.right")
+                    .font(.caption.italic())
+                    .foregroundStyle(.secondary)
+                    .labelStyle(.titleAndIcon)
             }
             if let preview = message.replyPreview {
                 HStack(spacing: 6) {
@@ -127,6 +166,7 @@ struct MessageBubble: View {
                 // an invisible copy of them reserves the room at the end.
                 (Text(MessageFormatter.format(message.text ?? "")).font(.system(size: textSize))
                     + Text(verbatim: "  " + metaPlaceholder).font(.caption2).foregroundColor(.clear))
+                    .modifier(SelectableOnHover(active: hovering))
                     .overlay(alignment: .bottomTrailing) { meta.offset(y: 2) }
             } else {
                 content
@@ -139,7 +179,6 @@ struct MessageBubble: View {
             RoundedRectangle(cornerRadius: 12)
                 .fill(message.fromMe ? Palette.outgoing : Palette.incoming)
         )
-        .textSelection(.enabled)
     }
 
     private var replyAuthor: String? {
@@ -287,11 +326,19 @@ private struct DoubleCheck: View {
 /// without widening it past the message text.
 private struct BubbleStack: Layout {
     var spacing: CGFloat
+    /// Identifies what the bubble shows: same key, same ideal width.
+    var key: String
+
+    /// Measuring a text's ideal width is the costliest part of showing a
+    /// chat, and it never changes for a given message: it is kept here, by
+    /// message, across view updates and reopenings. Bounded.
+    nonisolated(unsafe) private static var widths: [String: CGFloat] = [:]
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = columnWidth(proposal, subviews)
-        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
-        let total = heights.reduce(0, +) + spacing * CGFloat(max(subviews.count - 1, 0))
+        let child = ProposedViewSize(width: width, height: nil)
+        let total = subviews.reduce(0) { $0 + $1.sizeThatFits(child).height }
+            + spacing * CGFloat(max(subviews.count - 1, 0))
         return CGSize(width: width, height: total)
     }
 
@@ -305,13 +352,57 @@ private struct BubbleStack: Layout {
         }
     }
 
+    // Layout runs on the main thread only.
     private func columnWidth(_ proposal: ProposedViewSize, _ subviews: Subviews) -> CGFloat {
         let limit = proposal.width ?? .infinity
-        // Ideal widths, ignoring children that only fill what they are given.
-        let ideal = subviews.map { $0.sizeThatFits(ProposedViewSize(width: nil, height: nil)).width }
-            .filter { $0.isFinite }
-            .max() ?? 0
+        let ideal: CGFloat
+        if let known = Self.widths[key] {
+            ideal = known
+        } else {
+            // Ideal widths, ignoring children that only fill what they are given.
+            ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
+                .filter { $0.isFinite }
+                .max() ?? 0
+            if Self.widths.count > 3000 { Self.widths.removeAll(keepingCapacity: true) }
+            Self.widths[key] = ideal
+        }
         return min(ideal, limit)
+    }
+}
+
+/// About 70% of the conversation's width. Snapshots taken outside a window
+/// (development only) have no container to measure, so they get a fixed one.
+private struct BubbleWidth: ViewModifier {
+    let fromMe: Bool
+    nonisolated(unsafe) static var fixed: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let fixed = Self.fixed {
+            content.frame(maxWidth: fixed, alignment: fromMe ? .trailing : .leading)
+        } else {
+            content.containerRelativeFrame(.horizontal, alignment: fromMe ? .trailing : .leading) { width, _ in
+                width * 0.7
+            }
+        }
+    }
+}
+
+extension MessageBubble {
+    static func useFixedWidth(_ width: CGFloat) { BubbleWidth.fixed = width }
+}
+
+/// Selectable text costs a text layout manager per message, a good part of
+/// the time it takes to open a chat: it is turned on only under the mouse,
+/// which is where a selection starts anyway.
+private struct SelectableOnHover: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content.textSelection(.enabled)
+        } else {
+            content
+        }
     }
 }
 
