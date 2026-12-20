@@ -63,7 +63,7 @@ app/    SwiftUI + AppKit: l'interfaccia, con celle native per i messaggi
 
 ## Compilare
 
-Servono macOS 14+, Xcode 16+, [Rust](https://rustup.rs) e [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+Servono Xcode 26 o successivo (l'app usa l'SDK di macOS 26), [Rust](https://rustup.rs) e [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```sh
 ./scripts/build-core.sh     # nucleo Rust universale + binding Swift

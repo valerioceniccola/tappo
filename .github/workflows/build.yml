@@ -21,8 +21,11 @@ jobs:
         working-directory: core
 
   macos-app:
-    runs-on: macos-15
+    # The app uses the macOS 26 SDK (Liquid Glass): it needs Xcode 26 or later.
+    runs-on: macos-26
     steps:
+      - name: Xcode
+        run: xcodebuild -version
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -39,7 +42,7 @@ jobs:
       - name: Build app
         run: |
           xcodebuild -project app/Tappo.xcodeproj -scheme Tappo -configuration Release \
-            -derivedDataPath build ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
+            -derivedDataPath build ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO TAPPO_PUBLIC=1 build
       - name: Package
         run: |
           APP=build/Build/Products/Release/Tappo.app
