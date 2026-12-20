@@ -702,13 +702,14 @@ struct AudioMessageView: View {
 
     @ViewBuilder
     private var waveform: some View {
-        let bars = info.waveform.flatMap { $0.isEmpty ? nil : Self.resample($0, to: 40) } ?? Self.standIn(message.id, count: 40)
-        HStack(alignment: .center, spacing: 2) {
+        let bars = info.waveform.flatMap { $0.isEmpty ? nil : Self.resample($0, to: 24) } ?? Self.standIn(message.id, count: 24)
+        HStack(alignment: .center, spacing: 0) {
             ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
                 let played = Double(index) / Double(bars.count) < progress
                 Capsule()
-                    .fill(played ? Palette.accent : Color.secondary.opacity(0.55))
-                    .frame(width: 2.5, height: max(3, 26 * value))
+                    .fill(played ? Palette.accent : Color.secondary.opacity(0.45))
+                    .frame(width: 3, height: max(4, 20 * value))
+                    .frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
