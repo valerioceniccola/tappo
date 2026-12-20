@@ -20,6 +20,9 @@ struct ChatInfoView: View {
     @State private var copied = false
 
     var body: some View {
+        // Up to the window's top edge, under the toolbar's glass capsules as
+        // the sidebar is: no band of its own under the title bar.
+        GeometryReader { geo in
         ScrollView {
             VStack(spacing: 22) {
                 header
@@ -74,9 +77,12 @@ struct ChatInfoView: View {
                 if !media.isEmpty { mediaSection }
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+            .padding(.top, geo.safeAreaInsets.top + 8)
+            .padding(.bottom, 20)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
+        }
+        .ignoresSafeArea(edges: .top)
         }
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .task(id: chat.id) { await load() }

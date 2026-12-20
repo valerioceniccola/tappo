@@ -694,7 +694,7 @@ struct AudioMessageView: View {
                     .frame(width: Self.waveWidth, height: 16)
                     HStack(spacing: 6) {
                         Text(timeLabel)
-                            .font(.system(size: 11))
+                            .font(.system(size: 12))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                         // Always in the layout, so hovering moves nothing.
@@ -747,21 +747,22 @@ struct AudioMessageView: View {
         return center.elapsed / center.duration
     }
 
-    /// As in WhatsApp: thin, close bars no taller than 14 pt, the quiet
-    /// parts as dots; light, and solid where already heard.
+    /// As in Telegram (Valerio's screenshot): thin bars standing on one
+    /// baseline, up to 13 pt, the quiet parts as dots; light, and solid
+    /// where already heard.
     @ViewBuilder
     private var waveform: some View {
         let bars = info.waveform.flatMap { $0.isEmpty ? nil : Self.resample($0, to: Self.barCount) }
             ?? Self.standIn(message.id, count: Self.barCount)
-        HStack(alignment: .center, spacing: 2) {
+        HStack(alignment: .bottom, spacing: 2) {
             ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
                 let played = Double(index) / Double(bars.count) < progress
-                Capsule()
-                    .fill(Color.primary.opacity(played ? 0.9 : 0.35))
-                    .frame(width: 2, height: max(2, 14 * value))
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color.primary.opacity(played ? 0.95 : 0.45))
+                    .frame(width: 2, height: max(2, (13 * value).rounded()))
             }
         }
-        .frame(width: Self.waveWidth, height: 16, alignment: .leading)
+        .frame(width: Self.waveWidth, height: 16, alignment: .bottomLeading)
     }
 
     static let barCount = 38
@@ -773,12 +774,12 @@ struct AudioMessageView: View {
         var seed = UInt64(truncatingIfNeeded: id.utf8.reduce(5381) { ($0 << 5) &+ $0 &+ Int($1) })
         return (0..<count).map { _ in
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            return 0.25 + CGFloat((seed >> 33) % 1000) / 1000 * 0.6
+            let r = CGFloat((seed >> 33) % 1000) / 1000
+            return r < 0.3 ? 0.1 : 0.3 + r * 0.7
         }
     }
 
-    /// Averages the 64 samples into `count` bars, 0…1, with a square-root
-    /// curve so quiet notes still show their shape.
+    /// Averages the 64 samples into `count` bars, 0…1, scaled to the loudest.
     static func resample(_ samples: Data, to count: Int) -> [CGFloat] {
         let values = samples.map { CGFloat(min($0, 100)) / 100 }
         let peak = max(values.max() ?? 1, 0.01)
@@ -787,7 +788,9 @@ struct AudioMessageView: View {
             let end = max(start + 1, (i + 1) * values.count / count)
             let slice = values[start..<min(end, values.count)]
             let mean = slice.reduce(0, +) / CGFloat(max(slice.count, 1))
-            return (mean / peak).squareRoot()
+            // Telegram keeps the contrast: quiet stretches fall to dots.
+            let v = mean / peak
+            return v < 0.18 ? 0.1 : min(1, v * 1.1)
         }
     }
 

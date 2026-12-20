@@ -87,20 +87,25 @@ struct ConversationView: View {
             // push: nothing of it shows under the toolbar either.
             .opacity(showingInfo ? 0 : 1)
             .offset(x: showingInfo ? -60 : 0)
+            // Animated here only: the toolbar must switch in one go, with
+            // no in-between state of its capsules.
+            .animation(.easeOut(duration: 0.2), value: showingInfo)
         // WhatsApp for Mac's header: profile on the left, the pinned
         // message in the middle, the buttons on the right, each a glass
         // capsule of the toolbar; the messages run on under it.
         // The details take the conversation's place and slide in from the
         // right, as a navigation push does (Telegram for Mac).
         .overlay {
-            if showingInfo, let chat {
-                ChatInfoView(chat: chat,
-                             onSearch: { showingInfo = false; searching = true },
-                             confirm: $confirm)
-                    .transition(.move(edge: .trailing))
+            ZStack {
+                if showingInfo, let chat {
+                    ChatInfoView(chat: chat,
+                                 onSearch: { showingInfo = false; searching = true },
+                                 confirm: $confirm)
+                        .transition(.move(edge: .trailing))
+                }
             }
+            .animation(.easeOut(duration: 0.2), value: showingInfo)
         }
-        .animation(.easeOut(duration: 0.2), value: showingInfo)
         .modifier(HiddenTitle(title: chat?.title ?? ""))
         .task(id: "\(chatId)|\(model.pendingJump?.messageId ?? "")") {
             guard let target = model.pendingJump, target.chatId == chatId else { return }
