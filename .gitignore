@@ -7,3 +7,6 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 app/LocalAssets/
+
+# Working notes (private: chat names)
+notes/
