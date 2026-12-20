@@ -13,7 +13,8 @@ final class Notifier {
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: Prefs.notifications) as? Bool ?? true else { return }
         let showPreview = defaults.object(forKey: Prefs.notificationPreview) as? Bool ?? true
-        let sound = defaults.object(forKey: Prefs.notificationSound) as? Bool ?? true
+        // Silent unless turned on in Impostazioni ▸ Notifiche.
+        let sound = defaults.object(forKey: Prefs.notificationSound) as? Bool ?? false
 
         let content = UNMutableNotificationContent()
         content.title = chat.title
