@@ -102,7 +102,10 @@ pub struct ChatMeta {
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
-        Self::init(conn)
+        let store = Self::init(conn)?;
+        // Chats saved twice before their two addresses were linked.
+        store.merge_aliased_chats()?;
+        Ok(store)
     }
 
     #[cfg(test)]
@@ -253,7 +256,66 @@ impl Store {
              ON CONFLICT(alias) DO UPDATE SET canonical = excluded.canonical",
             params![alias, canonical],
         )?;
+        self.merge_chat(alias, canonical)?;
         Ok(())
+    }
+
+    /// One chat that was kept under two addresses (its LID and its phone
+    /// number, before they were known to be the same person) becomes one:
+    /// everything moves to `canonical`; the other row stays, hidden, with
+    /// only what was there twice. Nothing is deleted.
+    pub fn merge_chat(&self, alias: &str, canonical: &str) -> rusqlite::Result<()> {
+        let hidden: Option<bool> = self
+            .conn
+            .query_row("SELECT hidden FROM chats WHERE id = ?1", [alias], |r| r.get(0))
+            .optional()?;
+        if hidden != Some(false) {
+            return Ok(());
+        }
+        for (table, column) in [
+            ("messages", "chat_id"),
+            ("reactions", "chat_id"),
+            ("stars", "chat_id"),
+            ("polls", "chat_id"),
+            ("poll_votes", "chat_id"),
+            ("pins", "chat_id"),
+        ] {
+            self.conn.execute(
+                &format!("UPDATE OR IGNORE {table} SET {column} = ?2 WHERE {column} = ?1"),
+                params![alias, canonical],
+            )?;
+        }
+        // The merged chat: the newer of the two last messages, and what the
+        // other row knew where this one knows nothing.
+        self.conn.execute(
+            "INSERT INTO chats (id, title, is_group, last_ts, last_preview, last_from_me, unread, pinned, muted_until, archived)
+             SELECT ?2, title, is_group, last_ts, last_preview, last_from_me, unread, pinned, muted_until, archived
+             FROM chats WHERE id = ?1
+             ON CONFLICT(id) DO UPDATE SET
+                 title = COALESCE(chats.title, excluded.title),
+                 last_preview = CASE WHEN excluded.last_ts > chats.last_ts THEN excluded.last_preview ELSE chats.last_preview END,
+                 last_from_me = CASE WHEN excluded.last_ts > chats.last_ts THEN excluded.last_from_me ELSE chats.last_from_me END,
+                 last_ts = MAX(chats.last_ts, excluded.last_ts),
+                 unread = MAX(chats.unread, excluded.unread),
+                 pinned = MAX(chats.pinned, excluded.pinned),
+                 muted_until = CASE WHEN chats.muted_until = 0 THEN excluded.muted_until ELSE chats.muted_until END",
+            params![alias, canonical],
+        )?;
+        self.conn.execute("UPDATE chats SET hidden = 1 WHERE id = ?1", [alias])?;
+        Ok(())
+    }
+
+    /// Merges every chat kept under an address now known to be an alias.
+    pub fn merge_aliased_chats(&self) -> rusqlite::Result<usize> {
+        let pairs: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT a.alias, a.canonical FROM aliases a JOIN chats c ON c.id = a.alias WHERE c.hidden = 0")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (alias, canonical) in &pairs {
+            self.merge_chat(alias, canonical)?;
+        }
+        Ok(pairs.len())
     }
 
     pub fn canonical(&self, jid: &str) -> String {
@@ -968,6 +1030,17 @@ impl Store {
             .optional()
     }
 
+    /// The newest message of a chat, as an anchor for asking the phone.
+    pub fn newest_message(&self, chat_id: &str) -> rusqlite::Result<Option<(String, bool, i64)>> {
+        self.conn
+            .query_row(
+                "SELECT id, from_me, ts FROM messages WHERE chat_id = ?1 ORDER BY ts DESC LIMIT 1",
+                [chat_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+    }
+
     /// Removes a chat's messages; with `remove_chat`, the chat too.
     pub fn clear_chat(&self, chat_id: &str, remove_chat: bool) -> rusqlite::Result<()> {
         self.conn.execute("DELETE FROM messages WHERE chat_id = ?1", [chat_id])?;
@@ -1252,5 +1325,37 @@ mod tests {
         s.add_alias("123@lid", "39333@s.whatsapp.net").unwrap();
         assert_eq!(s.canonical("123@lid"), "39333@s.whatsapp.net");
         assert_eq!(s.canonical("999@lid"), "999@lid");
+    }
+
+    #[test]
+    fn merges_a_chat_kept_under_two_addresses() {
+        let s = Store::open_in_memory().unwrap();
+        let msg = |chat: &str, id: &str, ts: i64| NewMessage {
+            chat_id: chat.into(),
+            id: id.into(),
+            timestamp: ts,
+            kind: MessageKind::Text,
+            text: Some(id.into()),
+            ..Default::default()
+        };
+        s.insert_message(&msg("9@lid", "A", 10), false).unwrap();
+        s.insert_message(&msg("9@lid", "B", 30), false).unwrap();
+        s.insert_message(&msg("39@s.whatsapp.net", "B", 30), false).unwrap();
+        s.insert_message(&msg("39@s.whatsapp.net", "C", 20), false).unwrap();
+        s.add_alias("9@lid", "39@s.whatsapp.net").unwrap();
+        let ids: Vec<String> = s
+            .conn
+            .prepare("SELECT id FROM messages WHERE chat_id = '39@s.whatsapp.net' ORDER BY ts")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(ids, ["A", "C", "B"]);
+        let hidden: bool = s.conn.query_row("SELECT hidden FROM chats WHERE id = '9@lid'", [], |r| r.get(0)).unwrap();
+        assert!(hidden);
+        let last: i64 = s.conn.query_row("SELECT last_ts FROM chats WHERE id = '39@s.whatsapp.net'", [], |r| r.get(0)).unwrap();
+        assert_eq!(last, 30);
+        assert_eq!(s.merge_aliased_chats().unwrap(), 0);
     }
 }
