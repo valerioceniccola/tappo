@@ -218,10 +218,20 @@ struct MessageListView: NSViewRepresentable {
                 // Nothing to do.
             } else if newRows.map(\.messageId) == oldRows.map(\.messageId) {
                 // Same messages, some changed (status, reactions, media…).
-                rows = newRows
-                let changed = IndexSet(rows.indices.filter { rows[$0] != oldRows[$0] })
-                table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0))
-                table.noteHeightOfRows(withIndexesChanged: changed)
+                // A photo loading above must not move what is being read:
+                // the place stays put unless the end was on screen.
+                let changed = IndexSet(newRows.indices.filter { newRows[$0] != oldRows[$0] })
+                let apply = {
+                    self.rows = newRows
+                    table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0))
+                    table.noteHeightOfRows(withIndexesChanged: changed)
+                }
+                if atBottom {
+                    apply()
+                    scrollToBottom()
+                } else {
+                    keepingPosition(apply)
+                }
             } else if let firstOld = oldRows.lazy.compactMap(\.messageId).first,
                       let index = newRows.firstIndex(where: { $0.messageId == firstOld }), index > 0,
                       newRows.last?.messageId == oldRows.last?.messageId {
@@ -324,7 +334,9 @@ struct MessageListView: NSViewRepresentable {
             let clip = scroll.contentView
             let contentHeight = table.rect(ofRow: rows.count - 1).maxY
             if table.frame.height < contentHeight { table.setFrameSize(NSSize(width: table.frame.width, height: contentHeight)) }
-            let y = min(table.rect(ofRow: row).minY - 8, contentHeight - clip.bounds.height + scroll.contentInsets.bottom)
+            // Just under the header and toolbar, which the content runs beneath.
+            let y = min(table.rect(ofRow: row).minY - scroll.contentInsets.top - 8,
+                        contentHeight - clip.bounds.height + scroll.contentInsets.bottom)
             clip.scroll(to: NSPoint(x: 0, y: max(y, -scroll.contentInsets.top)))
             scroll.reflectScrolledClipView(clip)
             setBottom(clip.bounds.maxY >= table.frame.height - 24)

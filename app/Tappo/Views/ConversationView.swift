@@ -145,6 +145,7 @@ struct ConversationView: View {
         .onAppear {
             loadExtras()
             if messages.count < 15 { askPhone() }
+            if model.openedUnread.chatId == chatId { unseen = model.openedUnread.count }
             composerFocused = true
         }
         .onChange(of: chatId) {
@@ -157,7 +158,9 @@ struct ConversationView: View {
             let first = Self.firstPage(chatId, core: model.core, revision: model.revision(of: chatId))
             if hasOlder != (first.count >= 25) { hasOlder = first.count >= 25 }
             if !atBottom { atBottom = true }
-            if unseen != 0 { unseen = 0 }
+            // Opened at the first unread: the button down shows how many.
+            let opened = model.openedUnread.chatId == chatId ? model.openedUnread.count : 0
+            if unseen != opened { unseen = opened }
             if askedPhone { askedPhone = false }
             if phoneGaveUp { phoneGaveUp = false }
             if !draft.isEmpty { draft = "" }
