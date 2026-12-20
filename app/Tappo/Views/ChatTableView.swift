@@ -236,13 +236,13 @@ final class ChatRowView: NSTableRowView {
         super.drawBackground(in: dirtyRect)
         if isSelected {
             NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: 12, yRadius: 12).fill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 12, yRadius: 12).fill()
             return
         }
         guard !isNextRowSelected else { return }
         NSColor.separatorColor.setFill()
         // From the text to the time's edge, as in Messages.
-        NSRect(x: 72, y: bounds.maxY - 0.5, width: bounds.width - 72 - 18, height: 0.5).fill()
+        NSRect(x: 68, y: bounds.maxY - 0.5, width: bounds.width - 68 - 14, height: 0.5).fill()
     }
 }
 
@@ -352,7 +352,10 @@ final class ChatCell: NSTableCellView {
 
     /// Texts and colors; white on the selected (emphasized) row, as in a sidebar.
     private func apply(_ chat: ChatSummary) {
-        let selected = backgroundStyle == .emphasized
+        // From the row itself: the table also sets the cells' style when
+        // the window goes inactive, and the time and preview stayed gray
+        // on the blue capsule.
+        let selected = (superview as? NSTableRowView)?.isSelected ?? (backgroundStyle == .emphasized)
         let accent = NSColor(Palette.accent)
         let unread = chat.unreadCount > 0
         title.stringValue = chat.title
@@ -411,16 +414,18 @@ final class ChatCell: NSTableCellView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        // Capsule 8 pt from the sidebar, 46 pt photo 8 pt inside it, text
-        // 10 pt after it, time 10 pt from the right.
-        let left: CGFloat = 16, right: CGFloat = 18
+        // Capsule 6 pt from the sidebar, 46 pt photo 6 pt inside it, text
+        // 10 pt after it, time 8 pt from the capsule's right edge.
+        let left: CGFloat = 12, right: CGFloat = 14
         avatar.frame = NSRect(x: left, y: (h - 46) / 2, width: 46, height: 46)
         let textX = left + 46 + 10
         // Name and time on top, two lines of preview under them.
         let topY = h - 13 - 17
         // Measured from the text itself, with room to spare: the name gives
         // way, never the time.
-        let timeWidth = ceil((time.attributedStringValue.size().width)) + 4
+        // The label's own fitting width (it adds its inner margins): the
+        // text alone left "17:4" cut at times.
+        let timeWidth = ceil(time.fittingSize.width) + 2
         time.frame = NSRect(x: w - right - timeWidth, y: topY, width: timeWidth, height: 16)
         title.frame = NSRect(x: textX, y: topY - 1, width: max(0, w - right - timeWidth - 4 - textX), height: 18)
 
