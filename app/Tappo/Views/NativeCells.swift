@@ -1,0 +1,749 @@
+import AppKit
+import SwiftUI
+
+/// Plain text messages, the large majority, drawn by AppKit instead of a
+/// SwiftUI bubble in a hosting view: laying out and drawing a dozen hosted
+/// bubbles was most of the time it took to open a chat. Same look, same
+/// actions (hover buttons, context menu, quote jump, reactions).
+@MainActor
+enum NativeBubble {
+    static func handles(_ m: ChatMessage) -> Bool {
+        m.kind == .text && !m.deleted && m.linkPreview == nil
+    }
+
+    // MARK: Fonts and text
+
+    static var textSize: CGFloat {
+        CGFloat(UserDefaults.standard.object(forKey: Prefs.textSize) as? Double ?? 13)
+    }
+    static let caption = NSFont.preferredFont(forTextStyle: .caption1)
+    static let caption2 = NSFont.preferredFont(forTextStyle: .caption2)
+    static let captionBold = NSFontManager.shared.convert(caption, toHaveTrait: .boldFontMask)
+    static let captionItalic = NSFontManager.shared.convert(caption, toHaveTrait: .italicFontMask)
+
+    /// The text with WhatsApp's formatting, plus room at the end for the
+    /// time and ticks, which sit on its last line when they fit.
+    static func body(_ m: ChatMessage, size: CGFloat) -> NSAttributedString {
+        let out = NSMutableAttributedString(attributedString: formatted(m.text ?? "", size: size))
+        out.append(NSAttributedString(string: "  " + metaPlaceholder(m), attributes: [
+            .font: caption2, .foregroundColor: NSColor.clear,
+        ]))
+        return out
+    }
+
+    static func metaPlaceholder(_ m: ChatMessage) -> String {
+        (m.starred ? "\u{2003}" : "") + (m.edited ? "modificato " : "") + Formatters.bubbleTime(m.timestamp)
+            + (m.fromMe ? "\u{2003}\u{2003}" : "")
+    }
+
+    private static let formattedCache = NSCache<NSString, NSAttributedString>()
+
+    /// MessageFormatter's result, in AppKit attributes.
+    static func formatted(_ text: String, size: CGFloat) -> NSAttributedString {
+        let key = "\(size)|\(text)" as NSString
+        if let hit = formattedCache.object(forKey: key) { return hit }
+        let source = MessageFormatter.format(text)
+        let base = NSFont.systemFont(ofSize: size)
+        let out = NSMutableAttributedString()
+        for run in source.runs {
+            let piece = String(source[run.range].characters)
+            var font = base
+            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: NSColor.labelColor]
+            if let intent = run.inlinePresentationIntent {
+                if intent.contains(.code) {
+                    font = .monospacedSystemFont(ofSize: size - 1, weight: .regular)
+                }
+                if intent.contains(.stronglyEmphasized) {
+                    font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+                }
+                if intent.contains(.emphasized) {
+                    font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+                }
+                if intent.contains(.strikethrough) {
+                    attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                }
+            }
+            if let link = run.link {
+                attrs[.link] = link
+                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            }
+            if run.foregroundColor != nil {
+                attrs[.foregroundColor] = NSColor.secondaryLabelColor  // "> quote" lines
+            }
+            attrs[.font] = font
+            out.append(NSAttributedString(string: piece, attributes: attrs))
+        }
+        formattedCache.setObject(out, forKey: key)
+        return out
+    }
+
+    static func senderLabel(_ m: ChatMessage) -> String {
+        if let name = m.senderName, !name.isEmpty { return name }
+        let parts = m.senderId.split(separator: "@")
+        if parts.count == 2, parts[1] == "s.whatsapp.net" { return "+\(parts[0])" }
+        return "Partecipante"
+    }
+
+    static func replyAuthor(_ m: ChatMessage) -> String? {
+        if m.replyFromMe { return "Tu" }
+        if let name = m.replySenderName, !name.isEmpty { return name }
+        return nil
+    }
+
+    static func replyTint(_ m: ChatMessage) -> NSColor {
+        if m.replyFromMe { return NSColor(Palette.accent) }
+        return NSColor(m.replySenderId.map(Palette.tint(for:)) ?? Palette.accent)
+    }
+
+    static func forwardedText(_ m: ChatMessage) -> NSAttributedString {
+        let many = m.forwarded > 1
+        let out = NSMutableAttributedString()
+        if let image = NSImage(systemSymbolName: many ? "arrowshape.turn.up.right.2" : "arrowshape.turn.up.right",
+                               accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: caption.pointSize, weight: .regular)) {
+            let a = NSTextAttachment()
+            a.image = image
+            out.append(NSAttributedString(attachment: a))
+            out.append(NSAttributedString(string: " "))
+        }
+        out.append(NSAttributedString(string: many ? "Inoltrato molte volte" : "Inoltrato"))
+        out.addAttributes([.font: captionItalic, .foregroundColor: NSColor.secondaryLabelColor],
+                          range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    /// "★ modificato 12:34 ✓✓"
+    static func meta(_ m: ChatMessage) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let secondary: [NSAttributedString.Key: Any] = [.font: caption2, .foregroundColor: NSColor.secondaryLabelColor]
+        func symbol(_ name: String, _ color: NSColor, size: CGFloat, weight: NSFont.Weight = .regular, kern: CGFloat = 0) {
+            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: size, weight: weight).applying(.init(paletteColors: [color])))
+            else { return }
+            let a = NSTextAttachment()
+            a.image = image
+            let s = NSMutableAttributedString(attachment: a)
+            if kern != 0 { s.addAttribute(.kern, value: kern, range: NSRange(location: 0, length: s.length)) }
+            out.append(s)
+        }
+        if m.starred {
+            symbol("star.fill", .secondaryLabelColor, size: 8)
+            out.append(NSAttributedString(string: " ", attributes: secondary))
+        }
+        if m.edited { out.append(NSAttributedString(string: "modificato ", attributes: secondary)) }
+        out.append(NSAttributedString(string: Formatters.bubbleTime(m.timestamp), attributes: secondary))
+        if m.fromMe {
+            out.append(NSAttributedString(string: " ", attributes: secondary))
+            switch m.status {
+            case .pending: symbol("clock", .secondaryLabelColor, size: 9)
+            case .sent: symbol("checkmark", .secondaryLabelColor, size: 9, weight: .semibold)
+            case .delivered:
+                symbol("checkmark", .secondaryLabelColor, size: 9, weight: .semibold, kern: -6)
+                symbol("checkmark", .secondaryLabelColor, size: 9, weight: .semibold)
+            case .read:
+                let blue = NSColor(Palette.readTicks)
+                symbol("checkmark", blue, size: 9, weight: .semibold, kern: -6)
+                symbol("checkmark", blue, size: 9, weight: .semibold)
+            case .failed: symbol("exclamationmark.circle.fill", .systemRed, size: 9)
+            }
+        }
+        return out
+    }
+
+    static func reactionsText(_ reactions: String) -> NSAttributedString {
+        var order: [String] = []
+        var seen = Set<String>()
+        for ch in reactions where seen.insert(String(ch)).inserted { order.append(String(ch)) }
+        let out = NSMutableAttributedString(string: order.joined(separator: " "),
+                                            attributes: [.font: NSFont.systemFont(ofSize: 12)])
+        if reactions.count > 1 {
+            out.append(NSAttributedString(string: " \(reactions.count)", attributes: [
+                .font: NSFont.systemFont(ofSize: caption2.pointSize, weight: .medium),
+                .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+        }
+        return out
+    }
+
+    // MARK: Measuring
+
+    private static let measuring: NSTextField = {
+        let field = NSTextField(wrappingLabelWithString: "")
+        field.isSelectable = false
+        return field
+    }()
+
+    static func size(_ text: NSAttributedString, width: CGFloat, lines: Int = 0) -> NSSize {
+        measuring.attributedStringValue = text
+        measuring.maximumNumberOfLines = lines
+        measuring.cell?.truncatesLastVisibleLine = lines > 0
+        let size = measuring.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
+            ?? .zero
+        return NSSize(width: ceil(size.width), height: ceil(size.height))
+    }
+
+    // MARK: Layout
+
+    struct Layout {
+        var height: CGFloat = 0
+        var bubble = NSRect.zero
+        var sender: NSRect?
+        var forwarded: NSRect?
+        var quote: NSRect?
+        var quoteAuthor: NSRect?
+        var quoteText: NSRect?
+        var body = NSRect.zero
+        var meta = NSRect.zero
+        var reactions: NSRect?
+        var actions = NSRect.zero
+    }
+
+    static let hoverWidth: CGFloat = 88
+
+    static func layout(_ m: ChatMessage, showSender: Bool, isGroup: Bool, width: CGFloat) -> Layout {
+        var l = Layout()
+        let fontSize = textSize
+        let maxOuter = max(max((width - 32) * 0.7, 120) - hoverWidth - 6, 60)
+        let limit = maxOuter - 20
+
+        let body = self.body(m, size: fontSize)
+        let senderText = isGroup && showSender && !m.fromMe ? senderLabel(m) : nil
+        var ideal = self.size(body, width: .greatestFiniteMagnitude).width
+        var senderSize = NSSize.zero
+        if let senderText {
+            senderSize = self.size(NSAttributedString(string: senderText, attributes: [.font: captionBold]),
+                                   width: .greatestFiniteMagnitude, lines: 1)
+            ideal = max(ideal, senderSize.width)
+        }
+        var forwardedSize = NSSize.zero
+        if m.forwarded > 0 {
+            forwardedSize = self.size(forwardedText(m), width: .greatestFiniteMagnitude, lines: 1)
+            ideal = max(ideal, forwardedSize.width)
+        }
+        let inner = ceil(min(ideal, limit))
+        let top: CGFloat = showSender ? 6 : 0
+        var y: CGFloat = top + 6
+        if senderText != nil {
+            l.sender = NSRect(x: 10, y: y, width: inner, height: senderSize.height)
+            y += senderSize.height + 4
+        }
+        if m.forwarded > 0 {
+            l.forwarded = NSRect(x: 10, y: y, width: inner, height: forwardedSize.height)
+            y += forwardedSize.height + 4
+        }
+        if let preview = m.replyPreview {
+            var qy: CGFloat = 6
+            let textWidth = inner - 12 - 9
+            if let author = replyAuthor(m) {
+                let h = self.size(NSAttributedString(string: author, attributes: [.font: captionBold]), width: textWidth, lines: 1).height
+                l.quoteAuthor = NSRect(x: 15, y: qy, width: textWidth, height: h)
+                qy += h + 1
+            }
+            let h = self.size(NSAttributedString(string: preview, attributes: [.font: caption]), width: textWidth, lines: 2).height
+            l.quoteText = NSRect(x: 15, y: qy, width: textWidth, height: h)
+            qy += h + 6
+            l.quote = NSRect(x: 10, y: y, width: inner, height: qy)
+            y += qy + 4
+        }
+        let bodyHeight = self.size(body, width: inner).height
+        l.body = NSRect(x: 10, y: y, width: inner, height: bodyHeight)
+        y += bodyHeight + 6
+        let outer = inner + 20
+        let x = m.fromMe ? width - 16 - outer : 16
+        l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
+        // Shift the inner frames into row coordinates.
+        func shift(_ r: NSRect?) -> NSRect? { r.map { $0.offsetBy(dx: x, dy: 0) } }
+        l.sender = shift(l.sender)
+        l.forwarded = shift(l.forwarded)
+        l.quote = shift(l.quote)
+        l.body = l.body.offsetBy(dx: x, dy: 0)
+        let metaSize = self.size(meta(m), width: .greatestFiniteMagnitude, lines: 1)
+        l.meta = NSRect(x: l.bubble.maxX - 10 - metaSize.width, y: l.body.maxY - metaSize.height + 2,
+                        width: metaSize.width, height: metaSize.height)
+        l.height = l.bubble.maxY
+        if !m.reactions.isEmpty {
+            let s = self.size(reactionsText(m.reactions), width: .greatestFiniteMagnitude, lines: 1)
+            let w = s.width + 12, h = s.height + 4
+            let rx = m.fromMe ? l.bubble.maxX - 10 - w : l.bubble.minX + 10
+            l.reactions = NSRect(x: rx, y: l.bubble.maxY - 6, width: w, height: h)
+            l.height = l.bubble.maxY - 6 + h + 4
+        }
+        let groupMid = (l.bubble.minY + (l.reactions?.maxY ?? l.bubble.maxY)) / 2
+        let ax = m.fromMe ? l.bubble.minX - 6 - hoverWidth : l.bubble.maxX + 6
+        l.actions = NSRect(x: ax, y: groupMid - 13, width: hoverWidth, height: 26)
+        return l
+    }
+}
+
+// MARK: - The text message cell
+
+@MainActor
+final class NativeTextCell: NSTableCellView {
+    struct Context {
+        let model: AppModel
+        let isGroup: Bool
+        let pinned: Bool
+        let onReply: () -> Void
+        let onJump: (String) -> Void
+    }
+
+    private(set) var message: ChatMessage?
+    private var showSender = false
+    private var context: Context?
+    private var laidOutWidth: CGFloat = -1
+
+    private let bubble = BubbleBackground()
+    private let sender = NativeTextCell.label()
+    private let forwarded = NativeTextCell.label()
+    private let quote = QuoteBox()
+    private let body = BodyField(wrappingLabelWithString: "")
+    private let meta = NativeTextCell.label()
+    private let reactions = ReactionsPill()
+    private var actions: NSHostingView<HoverActionsView>?
+    private var pickerOpen = false
+    private var tracking: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        body.isSelectable = true
+        body.allowsEditingTextAttributes = true  // clickable links
+        body.drawsBackground = false
+        body.isBordered = false
+        for v in [bubble, sender, forwarded, quote, body, meta, reactions] as [NSView] { addSubview(v) }
+        quote.onClick = { [weak self] in
+            guard let self, let id = self.message?.replyToId else { return }
+            self.context?.onJump(id)
+        }
+        reactions.onClick = { [weak self] in self?.showWhoReacted() }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func label() -> NSTextField {
+        let f = NSTextField(labelWithString: "")
+        f.lineBreakMode = .byTruncatingTail
+        f.maximumNumberOfLines = 1
+        return f
+    }
+
+    func configure(_ message: ChatMessage, showSender: Bool, context: Context) {
+        self.message = message
+        self.showSender = showSender
+        self.context = context
+        laidOutWidth = -1
+        removeActions()
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard let m = message, let c = context, bounds.width != laidOutWidth else { return }
+        laidOutWidth = bounds.width
+        let l = NativeBubble.layout(m, showSender: showSender, isGroup: c.isGroup, width: bounds.width)
+
+        bubble.frame = l.bubble
+        bubble.fromMe = m.fromMe
+        bubble.needsDisplay = true
+
+        sender.isHidden = l.sender == nil
+        if let r = l.sender {
+            sender.frame = r
+            sender.attributedStringValue = NSAttributedString(string: NativeBubble.senderLabel(m), attributes: [
+                .font: NativeBubble.captionBold, .foregroundColor: NSColor(Palette.tint(for: m.senderId)),
+            ])
+        }
+        forwarded.isHidden = l.forwarded == nil
+        if let r = l.forwarded {
+            forwarded.frame = r
+            forwarded.attributedStringValue = NativeBubble.forwardedText(m)
+        }
+        quote.isHidden = l.quote == nil
+        if let r = l.quote {
+            quote.frame = r
+            quote.configure(author: NativeBubble.replyAuthor(m), text: m.replyPreview ?? "",
+                            tint: NativeBubble.replyTint(m), authorFrame: l.quoteAuthor, textFrame: l.quoteText)
+        }
+        body.frame = l.body
+        body.attributedStringValue = NativeBubble.body(m, size: NativeBubble.textSize)
+        meta.frame = l.meta
+        meta.attributedStringValue = NativeBubble.meta(m)
+        reactions.isHidden = l.reactions == nil
+        if let r = l.reactions {
+            reactions.frame = r
+            reactions.configure(NativeBubble.reactionsText(m.reactions), mine: m.myReaction != nil)
+        }
+        actions?.frame = l.actions
+    }
+
+    // MARK: Hover buttons
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard actions == nil, let m = message, let c = context else { return }
+        let l = NativeBubble.layout(m, showSender: showSender, isGroup: c.isGroup, width: bounds.width)
+        let view = NSHostingView(rootView: HoverActionsView(message: m, model: c.model, onReply: c.onReply) { [weak self] open in
+            self?.pickerOpen = open
+            if !open, let self, !self.isMouseInside { self.removeActions() }
+        })
+        view.frame = l.actions
+        addSubview(view)
+        actions = view
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if !pickerOpen { removeActions() }
+    }
+
+    private var isMouseInside: Bool {
+        guard let window else { return false }
+        return bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    private func removeActions() {
+        actions?.removeFromSuperview()
+        actions = nil
+        pickerOpen = false
+    }
+
+    private func showWhoReacted() {
+        guard let m = message, let c = context else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: ReactionsDetail(message: m).environment(c.model))
+        popover.show(relativeTo: reactions.bounds, of: reactions, preferredEdge: .maxY)
+    }
+
+    // MARK: Context menu
+
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu() }
+
+    func contextMenu() -> NSMenu? {
+        guard let m = message, let c = context else { return nil }
+        let model = c.model
+        let menu = NSMenu()
+        let react = NSMenu()
+        for emoji in MessageBubble.quickReactions {
+            react.addItem(BlockMenuItem(m.myReaction == emoji ? "\(emoji) ✓" : emoji) { model.react(to: m, with: emoji) })
+        }
+        let reactItem = NSMenuItem(title: "Reagisci", action: nil, keyEquivalent: "")
+        reactItem.submenu = react
+        menu.addItem(reactItem)
+        menu.addItem(BlockMenuItem("Rispondi", c.onReply))
+        menu.addItem(BlockMenuItem("Inoltra…") { model.forwarding = m })
+        menu.addItem(BlockMenuItem(m.starred ? "Rimuovi da importanti" : "Segna come importante") { model.star(m, !m.starred) })
+        if c.pinned {
+            menu.addItem(BlockMenuItem("Rimuovi dai fissati") { model.pin(m, .unpin) })
+        } else {
+            let pin = NSMenu()
+            pin.addItem(BlockMenuItem("24 ore") { model.pin(m, .day) })
+            pin.addItem(BlockMenuItem("7 giorni") { model.pin(m, .week) })
+            pin.addItem(BlockMenuItem("30 giorni") { model.pin(m, .month) })
+            let pinItem = NSMenuItem(title: "Fissa", action: nil, keyEquivalent: "")
+            pinItem.submenu = pin
+            menu.addItem(pinItem)
+        }
+        if let text = m.text {
+            menu.addItem(BlockMenuItem("Copia") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            })
+        }
+        if m.fromMe && m.status != .pending && m.status != .failed
+            && Date().timeIntervalSince1970 - TimeInterval(m.timestamp) < 15 * 60 {
+            menu.addItem(BlockMenuItem("Modifica") { model.editing = m })
+        }
+        menu.addItem(.separator())
+        menu.addItem(BlockMenuItem("Elimina…") { model.deleting = m })
+        return menu
+    }
+}
+
+/// The message text. Right-click shows the message's menu, not the text
+/// field's own (a selection still copies with ⌘C).
+private final class BodyField: NSTextField {
+    override func menu(for event: NSEvent) -> NSMenu? {
+        var view = superview
+        while let v = view, !(v is NativeTextCell) { view = v.superview }
+        return (view as? NativeTextCell)?.contextMenu()
+    }
+}
+
+private final class BubbleBackground: NSView {
+    var fromMe = false
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(fromMe ? Palette.outgoing : Palette.incoming).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+    }
+}
+
+/// The quoted message: a colored bar, its author and two lines of it. A
+/// click goes to the original.
+private final class QuoteBox: NSView {
+    var onClick: () -> Void = {}
+    private var tint = NSColor.systemGreen
+    private let author = NSTextField(labelWithString: "")
+    private let text = NSTextField(wrappingLabelWithString: "")
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        author.lineBreakMode = .byTruncatingTail
+        author.maximumNumberOfLines = 1
+        text.isSelectable = false
+        text.maximumNumberOfLines = 2
+        text.cell?.truncatesLastVisibleLine = true
+        addSubview(author)
+        addSubview(text)
+        toolTip = "Vai al messaggio"
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(author name: String?, text value: String, tint: NSColor, authorFrame: NSRect?, textFrame: NSRect?) {
+        self.tint = tint
+        author.isHidden = name == nil
+        if let name, let f = authorFrame {
+            author.frame = f
+            author.attributedStringValue = NSAttributedString(string: name, attributes: [
+                .font: NativeBubble.captionBold, .foregroundColor: tint,
+            ])
+        }
+        if let f = textFrame {
+            text.frame = f
+            text.attributedStringValue = NSAttributedString(string: value, attributes: [
+                .font: NativeBubble.caption, .foregroundColor: NSColor.secondaryLabelColor,
+            ])
+        }
+        setAccessibilityLabel("Citazione di \(name ?? "un messaggio"): \(value)")
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.withAlphaComponent(0.15).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        tint.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 6, y: 6, width: 3, height: bounds.height - 12), xRadius: 2, yRadius: 2).fill()
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { onClick() }
+    override func accessibilityPerformPress() -> Bool { onClick(); return true }
+}
+
+private final class ReactionsPill: NSView {
+    var onClick: () -> Void = {}
+    private var mine = false
+    private let label = NSTextField(labelWithString: "")
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addSubview(label)
+        toolTip = "Chi ha reagito"
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ text: NSAttributedString, mine: Bool) {
+        self.mine = mine
+        label.attributedStringValue = text
+        label.frame = bounds.insetBy(dx: 6, dy: 2)
+        setAccessibilityLabel("Reazioni: \(text.string)")
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        NSColor(Palette.incoming).setFill()
+        path.fill()
+        (mine ? NSColor(Palette.accent).withAlphaComponent(0.7) : NSColor.black.withAlphaComponent(0.25)).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { onClick() }
+    override func accessibilityPerformPress() -> Bool { onClick(); return true }
+}
+
+final class BlockMenuItem: NSMenuItem {
+    private let block: () -> Void
+
+    init(_ title: String, _ block: @escaping () -> Void) {
+        self.block = block
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func run() { block() }
+}
+
+/// React, reply and forward, shown beside the bubble under the mouse.
+struct HoverActionsView: View {
+    let message: ChatMessage
+    let model: AppModel
+    let onReply: () -> Void
+    let onPicker: (Bool) -> Void
+
+    @State private var pickerShown = false
+    @State private var fullPicker = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if message.fromMe { forward; reply; react } else { react; reply; forward }
+        }
+        .frame(width: NativeBubble.hoverWidth, alignment: message.fromMe ? .trailing : .leading)
+        .onChange(of: pickerShown) {
+            if !pickerShown { fullPicker = false }
+            onPicker(pickerShown)
+        }
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(Palette.incoming).shadow(color: .black.opacity(0.15), radius: 1, y: 1))
+            .contentShape(Circle())
+    }
+
+    private var reply: some View {
+        Button(action: onReply) { icon("arrowshape.turn.up.left") }
+            .buttonStyle(.plain).help("Rispondi").accessibilityLabel("Rispondi")
+    }
+
+    private var forward: some View {
+        Button { model.forwarding = message } label: { icon("arrowshape.turn.up.right") }
+            .buttonStyle(.plain).help("Inoltra").accessibilityLabel("Inoltra")
+    }
+
+    private var react: some View {
+        Button { pickerShown = true } label: { icon("face.smiling") }
+            .buttonStyle(.plain).help("Reagisci").accessibilityLabel("Reagisci")
+            .popover(isPresented: $pickerShown, arrowEdge: .top) {
+                if fullPicker {
+                    EmojiPicker { emoji in
+                        model.react(to: message, with: emoji)
+                        pickerShown = false
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        ForEach(MessageBubble.quickReactions, id: \.self) { emoji in
+                            Button {
+                                model.react(to: message, with: emoji)
+                                pickerShown = false
+                            } label: {
+                                Text(emoji)
+                                    .font(.system(size: 22))
+                                    .padding(4)
+                                    .background(Circle().fill(message.myReaction == emoji ? Color.secondary.opacity(0.3) : .clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button { fullPicker = true } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(Color.secondary.opacity(0.18)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Altre emoji")
+                    }
+                    .padding(8)
+                }
+            }
+    }
+}
+
+// MARK: - Day, unread and group-event lines
+
+@MainActor
+final class NativeLineCell: NSTableCellView {
+    enum Style { case pill, unread }
+
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private let background = PillBackground()
+    private var style = Style.pill
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.isSelectable = false
+        label.alignment = .center
+        addSubview(background)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    static func text(_ value: String, style: Style) -> NSAttributedString {
+        let p = NSMutableParagraphStyle()
+        p.alignment = .center
+        return NSAttributedString(string: value, attributes: [
+            .font: style == .unread ? NSFont.systemFont(ofSize: NativeBubble.caption.pointSize, weight: .semibold)
+                                    : NSFont.systemFont(ofSize: NativeBubble.caption.pointSize, weight: .medium),
+            .foregroundColor: style == .unread ? NSColor(Palette.accent) : NSColor.secondaryLabelColor,
+            .paragraphStyle: p,
+        ])
+    }
+
+    /// Row height for a line of this text at this width.
+    static func height(_ value: String, style: Style, width: CGFloat) -> CGFloat {
+        let s = NativeBubble.size(text(value, style: style), width: min(460, width - 32) - 20)
+        return s.height + (style == .unread ? 10 + 12 : 8 + 16)
+    }
+
+    func configure(_ value: String, style: Style) {
+        self.style = style
+        label.attributedStringValue = Self.text(value, style: style)
+        background.unread = style == .unread
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let s = NativeBubble.size(label.attributedStringValue, width: min(460, bounds.width - 32) - 20)
+        if style == .unread {
+            background.frame = NSRect(x: 0, y: 6, width: bounds.width, height: bounds.height - 12)
+        } else {
+            let w = s.width + 20, h = s.height + 8
+            background.frame = NSRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+        }
+        label.frame = NSRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+        background.needsDisplay = true
+    }
+}
+
+private final class PillBackground: NSView {
+    var unread = false
+    override func draw(_ dirtyRect: NSRect) {
+        if unread {
+            NSColor(Palette.incoming).withAlphaComponent(0.8).setFill()
+            bounds.fill()
+        } else {
+            NSColor(Palette.incoming).setFill()
+            let r = min(bounds.height / 2, 10)
+            NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+        }
+    }
+}

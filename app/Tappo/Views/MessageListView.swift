@@ -97,6 +97,10 @@ struct MessageListView: NSViewRepresentable {
         private var unread = 0
 
         func update(_ view: MessageListView) {
+            #if DEBUG
+            Bench.mark("update")
+            defer { Bench.mark("updated") }
+            #endif
             parent = view
             guard let table else { return }
             // Just after switching chat, for one update, the messages are
@@ -110,7 +114,13 @@ struct MessageListView: NSViewRepresentable {
                 chatId = view.chatId
                 rows = newRows
                 askedForOlder = false
+                #if DEBUG
+                Bench.mark("reload")
+                #endif
                 table.reloadData()
+                #if DEBUG
+                Bench.mark("reloaded")
+                #endif
                 if let line = rows.firstIndex(where: { if case .unread = $0 { return true } else { return false } }),
                    line > 2 {
                     // Open at the first unread message, as WhatsApp does.
@@ -216,9 +226,12 @@ struct MessageListView: NSViewRepresentable {
 
         private func scrollToBottom() {
             guard let table, let scroll, !rows.isEmpty else { return }
-            table.layoutSubtreeIfNeeded()
+            // Row geometry comes from the heights alone: no cell is made for
+            // the old scroll position before moving.
             let clip = scroll.contentView
-            let y = max(table.frame.height - clip.bounds.height + scroll.contentInsets.bottom, -scroll.contentInsets.top)
+            let contentHeight = table.rect(ofRow: rows.count - 1).maxY
+            if table.frame.height < contentHeight { table.setFrameSize(NSSize(width: table.frame.width, height: contentHeight)) }
+            let y = max(contentHeight - clip.bounds.height + scroll.contentInsets.bottom, -scroll.contentInsets.top)
             clip.scroll(to: NSPoint(x: 0, y: y))
             scroll.reflectScrolledClipView(clip)
             setBottom(true)
@@ -269,14 +282,53 @@ struct MessageListView: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard row < rows.count, let parent else { return nil }
+            if let line = lineContent(rows[row]) {
+                let id = NSUserInterfaceItemIdentifier("line")
+                let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? NativeLineCell) ?? {
+                    let cell = NativeLineCell()
+                    cell.identifier = id
+                    return cell
+                }()
+                cell.configure(line.text, style: line.style)
+                return cell
+            }
+            if case .message(let message, let showSender) = rows[row], NativeBubble.handles(message) {
+                #if DEBUG
+                Bench.count("native")
+                #endif
+                let id = NSUserInterfaceItemIdentifier("text")
+                let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? NativeTextCell) ?? {
+                    let cell = NativeTextCell()
+                    cell.identifier = id
+                    return cell
+                }()
+                let onReply = parent.onReply
+                cell.configure(message, showSender: showSender, context: .init(
+                    model: parent.model, isGroup: parent.isGroup, pinned: pinnedIds.contains(message.id),
+                    onReply: { onReply(message) }, onJump: parent.onJump))
+                return cell
+            }
             let id = NSUserInterfaceItemIdentifier("cell")
             let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? HostingCell) ?? {
                 let cell = HostingCell()
                 cell.identifier = id
                 return cell
             }()
+            #if DEBUG
+            Bench.count("hosted")
+            #endif
             cell.show(content(rows[row], parent, width: rowWidth(tableView)))
             return cell
+        }
+
+        /// Rows drawn as a centered line: days, unread count, group events.
+        private func lineContent(_ row: Row) -> (text: String, style: NativeLineCell.Style)? {
+            switch row {
+            case .day(let text): return (text, .pill)
+            case .unread(let n): return (n == 1 ? "1 messaggio non letto" : "\(n) messaggi non letti", .unread)
+            case .message(let m, _) where m.kind == .system: return (m.text ?? "", .pill)
+            default: return nil
+            }
         }
 
         private func rowWidth(_ tableView: NSTableView) -> CGFloat {
@@ -331,15 +383,29 @@ struct MessageListView: NSViewRepresentable {
             guard row < rows.count, let parent else { return 40 }
             let width = rowWidth(tableView)
             let key: String
+            if let line = lineContent(rows[row]) {
+                if case .message = rows[row] {
+                    return NativeLineCell.height(line.text, style: line.style, width: width)
+                }
+                return 38
+            }
             switch rows[row] {
             case .day, .unread: return 38
             case .message(let m, let showSender):
-                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(m.starred)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))"
+                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(m.starred)|\(m.forwarded)|\(m.replyPreview?.count ?? -1)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))"
             }
             if let known = Self.heights[key] { return known }
-            sizer.rootView = content(rows[row], parent, width: width)
-            let size = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-            let height = max(ceil(size.height), 1)
+            #if DEBUG
+            Bench.count("measured")
+            #endif
+            let height: CGFloat
+            if case .message(let m, let showSender) = rows[row], NativeBubble.handles(m) {
+                height = NativeBubble.layout(m, showSender: showSender, isGroup: parent.isGroup, width: width).height
+            } else {
+                sizer.rootView = content(rows[row], parent, width: width)
+                let size = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+                height = max(ceil(size.height), 1)
+            }
             if Self.heights.count > 4000 { Self.heights.removeAll(keepingCapacity: true) }
             Self.heights[key] = height
             return height

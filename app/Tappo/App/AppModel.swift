@@ -127,6 +127,7 @@ final class AppModel {
         }
         // `-TappoBenchSwitch YES` opens the first 10 chats in turn and logs timings.
         if UserDefaults.standard.bool(forKey: "TappoBenchSwitch") {
+            setvbuf(stdout, nil, _IONBF, 0)
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.benchSwitch(0) }
         }
         #endif
@@ -178,11 +179,38 @@ final class AppModel {
     private func benchSwitch(_ n: Int) {
         guard n < 20, !chats.isEmpty else { return }
         let start = CFAbsoluteTimeGetCurrent()
+        Bench.start = start
+        // Each time the main thread is about to sleep: the last such moment
+        // before it stays idle is when the switch is fully done.
+        var idles: [Int] = []
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, activity in
+            let ms = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
+            if activity == .beforeWaiting { idles.append(ms) }
+            if ms < 120 {
+                let name: String
+                switch activity {
+                case .entry: name = "entry"
+                case .beforeTimers: name = "timers"
+                case .beforeSources: name = "sources"
+                case .beforeWaiting: name = "WAIT"
+                case .afterWaiting: name = "woke"
+                default: name = "exit"
+                }
+                Bench.lines.append("\(name)@\(ms)")
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+            FileHandle.standardError.write("  [idle at] \(idles.filter { $0 < 350 })\n".data(using: .utf8)!)
+        }
         selectedChatId = chats[n % min(10, chats.count)].id
+        Bench.mark("set")
         // Two hops: the view update, layout and commit all happen in between.
         DispatchQueue.main.async {
             DispatchQueue.main.async {
                 let ms = Int((CFAbsoluteTimeGetCurrent() - start) * 1000)
+                Bench.flush()
                 FileHandle.standardError.write("[switch] \(ms) ms, mem \(memoryFootprint() / 1_048_576) MB\n".data(using: .utf8)!)
             }
         }
@@ -508,3 +536,22 @@ final class ListenerBridge: CoreListener, @unchecked Sendable {
 
 extension ChatSummary: Identifiable {}
 extension ChatMessage: Identifiable {}
+
+#if DEBUG
+/// Timing marks for `-TappoBenchSwitch`.
+@MainActor
+enum Bench {
+    static var start: CFAbsoluteTime = 0
+    static var lines: [String] = []
+    static var counters: [String: Int] = [:]
+    static func mark(_ label: String) {
+        guard start > 0 else { return }
+        lines.append("\(label) \(Int((CFAbsoluteTimeGetCurrent() - start) * 1000))")
+    }
+    static func count(_ label: String) { if start > 0 { counters[label, default: 0] += 1 } }
+    static func flush() {
+        FileHandle.standardError.write("  [marks] \(lines.joined(separator: ", ")) \(counters)\n".data(using: .utf8)!)
+        lines = []; counters = [:]
+    }
+}
+#endif

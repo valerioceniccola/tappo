@@ -6,7 +6,20 @@ struct ConversationView: View {
     @Environment(AppModel.self) private var model
     let chatId: String
 
-    @State private var messages: [ChatMessage]
+    /// The loaded messages of `storedFor`. Right after switching chat they
+    /// are still the previous chat's: `messages` then reads the new chat's
+    /// first page instead, so the switch takes one pass, not two.
+    @State private var stored: [ChatMessage]
+    @State private var storedFor: String
+    private var messages: [ChatMessage] {
+        get {
+            storedFor == chatId ? stored : Self.firstPage(chatId, core: model.core, revision: model.revision(of: chatId))
+        }
+        nonmutating set {
+            stored = newValue
+            if storedFor != chatId { storedFor = chatId }
+        }
+    }
     @State private var hasOlder = true
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
@@ -25,7 +38,8 @@ struct ConversationView: View {
     @State private var pinned: [PinnedMessage] = []
     @State private var pinIndex = 0
     @State private var reveal: (id: String, count: Int)?
-    @State private var members: String?
+    /// Bumped when a group's members arrive (they are in `memberCache`).
+    @State private var membersLoaded = 0
     @State private var attachments: [URL] = []
     @State private var pasteMonitor: Any?
     /// More than the usual window of messages, after jumping far back.
@@ -39,8 +53,15 @@ struct ConversationView: View {
     /// new chat replaces the state instead of rebuilding everything.
     init(chatId: String, core: TappoCore?, revision: Int) {
         self.chatId = chatId
+        #if DEBUG
+        Bench.mark("init")
+        #endif
         let first = Self.firstPage(chatId, core: core, revision: revision)
-        _messages = State(initialValue: first)
+        #if DEBUG
+        Bench.mark("page")
+        #endif
+        _stored = State(initialValue: first)
+        _storedFor = State(initialValue: chatId)
         _loaded = State(initialValue: true)
         _hasOlder = State(initialValue: first.count >= 25)
     }
@@ -52,6 +73,9 @@ struct ConversationView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = Bench.mark("body")
+        #endif
         let chat = model.selectedChat
         withEditing(stack)
         .navigationTitle(chat?.title ?? "")
@@ -81,25 +105,29 @@ struct ConversationView: View {
             composerFocused = true
         }
         .onChange(of: chatId) {
+            #if DEBUG
+            Bench.mark("onChange")
+            defer { Bench.mark("onChanged") }
+            #endif
             // Another chat in the same view: start over with its first page.
-            messages = Self.firstPage(chatId, core: model.core, revision: model.revision(of: chatId))
-            hasOlder = messages.count >= 25
-            atBottom = true
-            unseen = 0
-            askedPhone = false
-            phoneGaveUp = false
-            draft = ""
-            model.replyingTo = nil
-            pinIndex = 0
-            members = nil
-            attachments = []
-            jumpLimit = 0
-            searching = false
-            query = ""
-            hits = []
+            // Only what differs is written: every write is another pass.
+            let first = Self.firstPage(chatId, core: model.core, revision: model.revision(of: chatId))
+            if hasOlder != (first.count >= 25) { hasOlder = first.count >= 25 }
+            if !atBottom { atBottom = true }
+            if unseen != 0 { unseen = 0 }
+            if askedPhone { askedPhone = false }
+            if phoneGaveUp { phoneGaveUp = false }
+            if !draft.isEmpty { draft = "" }
+            if model.replyingTo != nil { model.replyingTo = nil }
+            if pinIndex != 0 { pinIndex = 0 }
+            if !attachments.isEmpty { attachments = [] }
+            if jumpLimit != 0 { jumpLimit = 0 }
+            if searching { searching = false }
+            if !query.isEmpty { query = "" }
+            if !hits.isEmpty { hits = [] }
             loadExtras()
-            if messages.count < 15 { askPhone() }
-            composerFocused = true
+            if first.count < 15 { askPhone() }
+            if !composerFocused { composerFocused = true }
         }
         // Members need the connection, which may come after the chat opens.
         .onChange(of: model.connection) {
@@ -137,6 +165,8 @@ struct ConversationView: View {
             WallpaperView()
             MessageListView(
                 chatId: chatId,
+                // Right after switching, the state still holds the previous
+                // chat until onChange runs: show the new one in this pass.
                 messages: messages,
                 isGroup: chat?.isGroup ?? chatId.hasSuffix("@g.us"),
                 model: model,
@@ -296,11 +326,17 @@ struct ConversationView: View {
 
     /// Pinned messages now; group members from the network, then cached.
     private func loadExtras() {
-        pinned = (try? model.core?.pinnedMessages(chatId: chatId)) ?? []
+        let current = chatId, pinCore = model.core
+        if !pinned.isEmpty { pinned = [] }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let list = (try? pinCore?.pinnedMessages(chatId: current)) ?? []
+            guard !list.isEmpty else { return }
+            DispatchQueue.main.async { if chatId == current { pinned = list } }
+        }
         if model.connection == .connected { model.core?.subscribePresence(chatId: chatId) }
         guard chatId.hasSuffix("@g.us") else { return }
         let id = chatId, core = model.core
-        if let known = Self.memberCache[id] { members = known; return }
+        if Self.memberCache[id] != nil { return }
         DispatchQueue.global(qos: .userInitiated).async {
             let names: [String]
             do { names = try core?.groupMembers(chatId: id) ?? [] } catch {
@@ -316,7 +352,7 @@ struct ConversationView: View {
             #endif
             DispatchQueue.main.async {
                 Self.memberCache[id] = text
-                if chatId == id { members = text }
+                if chatId == id { membersLoaded += 1 }
             }
         }
     }
@@ -326,7 +362,7 @@ struct ConversationView: View {
     private func subtitle(_ chat: ChatSummary?) -> String {
         guard let chat else { return " " }
         if let activity = model.activityText(chat.id) { return activity }
-        if chat.isGroup { return members ?? "Gruppo" }
+        if chat.isGroup { _ = membersLoaded; return Self.memberCache[chat.id] ?? "Gruppo" }
         if let presence = model.presence[chat.id] {
             if presence.online { return "online" }
             if let seen = presence.lastSeen, seen > 0 { return Self.lastSeen(seen) }

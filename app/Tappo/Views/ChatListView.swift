@@ -5,6 +5,9 @@ struct ChatListView: View {
     @State private var confirm: PendingChatAction?
 
     var body: some View {
+        #if DEBUG
+        let _ = Bench.mark("list")
+        #endif
         @Bindable var model = model
         VStack(spacing: 0) {
             Picker("Filtro", selection: $model.filter) {
