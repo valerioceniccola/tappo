@@ -17,6 +17,8 @@ struct TappoApp: App {
         .defaultSize(width: 1100, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            // View ▸ Show/Hide Sidebar (⌃⌘S): the toolbar has no button for it.
+            SidebarCommands()
         }
 
         Settings {
