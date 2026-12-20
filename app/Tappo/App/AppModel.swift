@@ -44,6 +44,10 @@ final class AppModel {
     var deleting: ChatMessage?
     /// The message whose "forward to…" sheet is open.
     var forwarding: ChatMessage?
+    /// "Messaggi importanti" is open.
+    var showingStarred = false
+    /// A message to bring into view once its chat is open.
+    var pendingJump: (chatId: String, messageId: String)?
     var startupError: String?
     /// Bumped when a chat's messages change; the open conversation watches it.
     private(set) var messageRevisions: [String: Int] = [:]
@@ -93,6 +97,10 @@ final class AppModel {
             }
         }
         #endif
+        // `-TappoShowStarred YES` opens "Messaggi importanti" at launch.
+        if UserDefaults.standard.bool(forKey: "TappoShowStarred") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.showingStarred = true }
+        }
         // `-TappoSnapshot <png>` renders the open chat's last bubbles to a file
         // (works with the screen locked, where screenshots don't).
         if let path = UserDefaults.standard.string(forKey: "TappoSnapshot") {
@@ -316,6 +324,20 @@ final class AppModel {
     }
 
     /// Reacts with `emoji`; choosing the reaction already there removes it.
+    func star(_ message: ChatMessage, _ starred: Bool) {
+        do {
+            try core?.starMessage(chatId: message.chatId, messageId: message.id, starred: starred)
+        } catch {
+            NSSound.beep()
+        }
+    }
+
+    /// Opens a chat at one of its messages.
+    func open(_ chatId: String, at messageId: String) {
+        pendingJump = (chatId, messageId)
+        if selectedChatId != chatId { selectedChatId = chatId }
+    }
+
     func pin(_ message: ChatMessage, _ choice: PinChoice) {
         do {
             try core?.pinMessage(chatId: message.chatId, messageId: message.id, choice: choice)

@@ -28,6 +28,13 @@ struct MainView: View {
         NavigationSplitView {
             ChatListView()
                 .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
+                .toolbar {
+                    ToolbarItem {
+                        Button { model.showingStarred = true } label: { Image(systemName: "star") }
+                            .help("Messaggi importanti")
+                            .accessibilityLabel("Messaggi importanti")
+                    }
+                }
         } detail: {
             if let id = model.selectedChatId {
                 ConversationView(chatId: id, core: model.core, revision: model.revision(of: id))
@@ -51,6 +58,7 @@ struct MainView: View {
         .sheet(item: $model.forwarding) { message in
             ForwardSheet(message: message)
         }
+        .sheet(isPresented: $model.showingStarred) { StarredSheet() }
     }
 }
 
@@ -110,5 +118,57 @@ struct ForwardSheet: View {
             .padding(12)
         }
         .frame(width: 380, height: 480)
+    }
+}
+
+/// Every starred message, newest first; a click opens it in its chat.
+struct StarredSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [StarredMessage] = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Messaggi importanti").font(.headline)
+                Spacer()
+                Button("Chiudi") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            .padding(14)
+            Divider()
+            if items.isEmpty {
+                ContentUnavailableView("Nessun messaggio importante", systemImage: "star",
+                                       description: Text("Clic destro su un messaggio → Segna come importante."))
+                    .frame(maxHeight: .infinity)
+            } else {
+                List(items, id: \.messageId) { item in
+                    Button {
+                        dismiss()
+                        model.open(item.chatId, at: item.messageId)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(title(of: item)).font(.callout.weight(.semibold)).lineLimit(1)
+                                Spacer()
+                                Text(Formatters.listTime(item.timestamp)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text(item.preview).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                        }
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(width: 460, height: 520)
+        .task { items = (try? model.core?.starredMessages()) ?? [] }
+    }
+
+    private func title(of item: StarredMessage) -> String {
+        let chat = model.chats.first { $0.id == item.chatId }
+        let author = item.fromMe ? "Tu" : (item.senderName ?? "")
+        guard let chat else { return author }
+        return chat.isGroup && !author.isEmpty ? "\(author) · \(chat.title)" : (item.fromMe ? "Tu → \(chat.title)" : chat.title)
     }
 }

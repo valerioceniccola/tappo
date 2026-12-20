@@ -178,6 +178,7 @@ pub fn preview_text(kind: MessageKind, text: Option<&str>) -> String {
         MessageKind::Contact => "👤 Contatto",
         MessageKind::Poll => "📊 Sondaggio",
         MessageKind::Other => "Messaggio non supportato",
+        MessageKind::System => return text.unwrap_or_default().to_string(),
     };
     match text.map(first_line).filter(|t| !t.is_empty()) {
         Some(t) if kind == MessageKind::Document => format!("📄 {t}"),

@@ -45,6 +45,7 @@ extension ChatMessage {
         case .location: return "📍 \(caption ?? "Posizione")"
         case .contact: return "👤 \(caption ?? "Contatto")"
         case .poll: return "📊 \(caption ?? "Sondaggio")"
+        case .system: return caption ?? ""
         case .other: return "Messaggio non supportato"
         }
     }

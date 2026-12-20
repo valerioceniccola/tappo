@@ -7,6 +7,7 @@ mod convert;
 mod engine;
 mod media;
 mod store;
+mod system;
 mod types;
 
 pub use engine::TappoCore;

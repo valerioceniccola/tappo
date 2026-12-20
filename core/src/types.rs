@@ -50,6 +50,8 @@ pub struct ChatMessage {
     pub forwarded: u8,
     /// Locations, contact cards, polls, "view once".
     pub extra: Option<MessageExtra>,
+    /// Marked as important ("Messaggi importanti").
+    pub starred: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
@@ -101,6 +103,8 @@ pub enum MessageKind {
     Contact = 8,
     Poll = 9,
     Other = 10,
+    /// A group event: someone joined, left, renamed the group…
+    System = 11,
 }
 
 impl MessageKind {
@@ -116,6 +120,7 @@ impl MessageKind {
             7 => Self::Location,
             8 => Self::Contact,
             9 => Self::Poll,
+            11 => Self::System,
             _ => Self::Other,
         }
     }
@@ -292,4 +297,15 @@ pub struct PollOptionResult {
     pub name: String,
     pub votes: u32,
     pub mine: bool,
+}
+
+/// A starred message, for the list of all of them.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StarredMessage {
+    pub chat_id: String,
+    pub message_id: String,
+    pub timestamp: i64,
+    pub preview: String,
+    pub sender_name: Option<String>,
+    pub from_me: bool,
 }

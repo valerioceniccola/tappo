@@ -59,6 +59,12 @@ struct ConversationView: View {
         .navigationSubtitle(subtitle(chat))
         .toolbarBackground(Palette.incoming, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
+        .task(id: "\(chatId)|\(model.pendingJump?.messageId ?? "")") {
+            guard let target = model.pendingJump, target.chatId == chatId else { return }
+            model.pendingJump = nil
+            try? await Task.sleep(for: .milliseconds(150))  // the table first shows the chat
+            jump(to: target.messageId)
+        }
         .toolbar {
             ToolbarItem {
                 Button { searching.toggle(); if !searching { query = ""; hits = [] } } label: {

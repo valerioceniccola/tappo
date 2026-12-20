@@ -53,6 +53,9 @@ struct MessageBubble: View {
                 }
                 Button("Rispondi", action: onReply)
                 Button("Inoltra…") { model.forwarding = message }
+                Button(message.starred ? "Rimuovi da importanti" : "Segna come importante") {
+                    model.star(message, !message.starred)
+                }
                 if pinnedIds.contains(message.id) {
                     Button("Rimuovi dai fissati") { model.pin(message, .unpin) }
                 } else {
@@ -243,6 +246,9 @@ struct MessageBubble: View {
 
     private var meta: some View {
         HStack(spacing: 3) {
+            if message.starred {
+                Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.secondary)
+            }
             if message.edited && !message.deleted {
                 Text("modificato").font(.caption2).foregroundStyle(.secondary)
             }
@@ -255,7 +261,7 @@ struct MessageBubble: View {
 
     /// Room for `meta`, in caption2 characters ("modificato 12:34 ✓✓").
     private var metaPlaceholder: String {
-        (message.edited ? "modificato " : "") + Formatters.bubbleTime(message.timestamp)
+        (message.starred ? "\u{2003}" : "") + (message.edited ? "modificato " : "") + Formatters.bubbleTime(message.timestamp)
             + (message.fromMe ? "\u{2003}\u{2003}" : "")
     }
 
@@ -323,6 +329,7 @@ struct MessageBubble: View {
         case .location: message.text ?? "Posizione"
         case .contact: message.text ?? "Contatto"
         case .poll: message.text ?? "Sondaggio"
+        case .system: message.text ?? ""
         case .text, .other: "Messaggio non supportato: aprilo sul telefono"
         }
     }
@@ -338,6 +345,7 @@ struct MessageBubble: View {
         case .location: "mappin.and.ellipse"
         case .contact: "person.crop.circle"
         case .poll: "chart.bar"
+        case .system: "info.circle"
         case .text, .other: "questionmark.circle"
         }
     }

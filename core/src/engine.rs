@@ -480,6 +480,38 @@ impl TappoCore {
             .collect())
     }
 
+    pub fn starred_messages(&self) -> Result<Vec<StarredMessage>, CoreError> {
+        Ok(self.inner.store.lock().unwrap().starred()?)
+    }
+
+    /// Stars or unstars a message, here and on the other devices.
+    pub fn star_message(&self, chat_id: String, message_id: String, starred: bool) -> Result<(), CoreError> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or_default();
+        let (from_me, sender) = {
+            let store = self.inner.store.lock().unwrap();
+            store.set_starred(&chat_id, &message_id, starred, now)?;
+            let origin = store.message_origin(&chat_id, &message_id)?;
+            (origin.as_ref().map(|o| o.0).unwrap_or(false), origin.map(|o| o.1).unwrap_or_default())
+        };
+        self.inner.notify_chat(&chat_id);
+        let Some(client) = self.inner.client.lock().unwrap().clone() else { return Ok(()) };
+        self.rt.spawn(async move {
+            let Ok(chat) = chat_id.parse::<Jid>() else { return };
+            let sender_jid = sender.parse::<Jid>().ok().filter(|_| !from_me && chat_id.ends_with("@g.us"));
+            let Ok(id) = whatsapp_rust::wacore::types::message_ref::MessageId::new(&message_id) else { return };
+            let reference = match whatsapp_rust::wacore::types::message_ref::MessageRef::new(&chat, id, sender_jid.as_ref(), from_me) {
+                Ok(r) => r,
+                Err(e) => return log(&format!("star: {e}")),
+            };
+            let actions = client.chat_actions();
+            let result = if starred { actions.star_message(&reference).await } else { actions.unstar_message(&reference).await };
+            if let Err(e) = result {
+                log(&format!("star failed: {e}"));
+            }
+        });
+        Ok(())
+    }
+
     /// Ids of the chat's messages containing `query`, oldest first.
     pub fn search_in_chat(&self, chat_id: String, query: String) -> Result<Vec<String>, CoreError> {
         let query = query.trim();
@@ -1012,6 +1044,74 @@ impl TappoCore {
 }
 
 impl Inner {
+    fn on_group_update(&self, u: &GroupUpdate) {
+        use crate::system::GroupEvent;
+        use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction as A;
+        let chat_id = u.group_jid.to_non_ad_string();
+        let people = |list: &Vec<whatsapp_rust::wacore::stanza::groups::GroupParticipantInfo>| {
+            list.iter()
+                .map(|p| p.phone_number.as_ref().unwrap_or(&p.jid).to_non_ad_string())
+                .collect::<Vec<_>>()
+        };
+        let event = match &*u.action {
+            A::Add { participants, .. } => GroupEvent::Add { targets: people(participants) },
+            A::Remove { participants, .. } => GroupEvent::Remove { targets: people(participants) },
+            A::Promote { participants, .. } => GroupEvent::Promote { targets: people(participants) },
+            A::Demote { participants, .. } => GroupEvent::Demote { targets: people(participants) },
+            A::Subject { subject, .. } => {
+                let _ = self.store.lock().unwrap().upsert_chat(&ChatMeta {
+                    id: chat_id.clone(),
+                    title: Some(subject.clone()),
+                    is_group: true,
+                    unread: None,
+                    pinned: None,
+                    muted_until: None,
+                    archived: None,
+                    last_ts: None,
+                    hidden: None,
+                });
+                GroupEvent::Subject { subject: subject.clone() }
+            }
+            A::Description { .. } => GroupEvent::Description,
+            A::Create { .. } => GroupEvent::Create { subject: None },
+            _ => return,
+        };
+        let actor = u.participant_pn.as_ref().or(u.participant.as_ref()).map(|j| j.to_non_ad_string());
+        let id = format!(
+            "gp-{}-{}",
+            u.notification_id.clone().unwrap_or_else(|| u.timestamp.as_secs().to_string()),
+            u.action_index
+        );
+        self.insert_group_event(&chat_id, id, actor, u.timestamp.as_secs(), event);
+    }
+
+    fn insert_group_event(&self, chat_id: &str, id: String, actor: Option<String>, ts: i64, event: crate::system::GroupEvent) {
+        {
+            let store = self.store.lock().unwrap();
+            let chat_id = store.canonical(chat_id);
+            let own = store.own_jid().unwrap_or_default();
+            let actor = actor.map(|a| store.canonical(&a));
+            let event = canonical_event(&store, event);
+            let text = crate::system::sentence(&event, actor.as_deref(), &|j| !own.is_empty() && j == own);
+            let from_me = actor.as_deref().is_some_and(|a| !own.is_empty() && a == own);
+            let _ = store.insert_message(
+                &NewMessage {
+                    chat_id,
+                    id,
+                    sender_id: actor.unwrap_or_default(),
+                    from_me,
+                    timestamp: ts,
+                    kind: MessageKind::System,
+                    text: Some(text),
+                    status: MessageStatus::Read,
+                    ..Default::default()
+                },
+                false,
+            );
+        }
+        self.notify_chat(chat_id);
+    }
+
     fn notify_chat(&self, chat_id: &str) {
         self.listener.on_messages_changed(chat_id.to_string());
         self.listener.on_chats_changed();
@@ -1073,6 +1173,24 @@ impl Inner {
                     (chat, name)
                 };
                 self.listener.on_chat_activity(chat_id, name, activity);
+            }
+            Event::GroupUpdate(u) => self.on_group_update(u),
+            Event::StarUpdate(s) => {
+                let chat_id = {
+                    let store = self.store.lock().unwrap();
+                    let chat_id = store.canonical(&s.chat_jid.to_non_ad_string());
+                    let starred = s.action.starred.unwrap_or(false);
+                    let _ = store.set_starred(&chat_id, &s.message_id, starred, s.timestamp.as_secs());
+                    chat_id
+                };
+                self.notify_chat(&chat_id);
+            }
+            Event::PictureUpdate(p) if p.jid.to_non_ad_string().ends_with("@g.us") => {
+                let Some(author) = &p.author else { return };
+                let chat_id = p.jid.to_non_ad_string();
+                let id = format!("icon-{}-{}", p.timestamp.as_secs(), p.picture_id.clone().unwrap_or_default());
+                self.insert_group_event(&chat_id, id, Some(author.to_non_ad_string()), p.timestamp.as_secs(),
+                                        crate::system::GroupEvent::Icon { removed: p.removed });
             }
             Event::Presence(p) => {
                 use whatsapp_rust::types::presence::PresenceStatus;
@@ -1350,8 +1468,39 @@ impl Inner {
         let chat_id = store.canonical(&conv.id);
         let is_group = chat_id.ends_with("@g.us");
 
+        let own = store.own_jid().unwrap_or_default();
         for item in &conv.messages {
             let Some(web) = item.message.as_option() else { continue };
+            if is_group && web.message.as_option().is_none() {
+                // Group events come as "stubs": a type and its parameters.
+                let stub = web.message_stub_type.map(|t| t as i32).unwrap_or(0);
+                let key = web.key.as_option();
+                if let (Some(event), Some(id)) = (crate::system::from_stub(stub, &web.message_stub_parameters), key.and_then(|k| k.id.clone())) {
+                    let from_me = key.is_some_and(|k| k.from_me == Some(true));
+                    let actor = if from_me {
+                        Some(own.clone())
+                    } else {
+                        key.and_then(|k| k.participant.clone()).or_else(|| web.participant.clone()).map(|a| store.canonical(&a))
+                    };
+                    let event = canonical_event(&store, event);
+                    let text = crate::system::sentence(&event, actor.as_deref(), &|j| !own.is_empty() && j == own);
+                    let _ = store.insert_message(
+                        &NewMessage {
+                            chat_id: chat_id.clone(),
+                            id,
+                            sender_id: actor.unwrap_or_default(),
+                            from_me,
+                            timestamp: web.message_timestamp.unwrap_or_default() as i64,
+                            kind: MessageKind::System,
+                            text: Some(text),
+                            status: MessageStatus::Read,
+                            ..Default::default()
+                        },
+                        false,
+                    );
+                }
+                continue;
+            }
             let Some(message) = web.message.as_option() else { continue };
             let Some(key) = web.key.as_option() else { continue };
             let Some(id) = key.id.clone() else { continue };
@@ -1419,6 +1568,9 @@ impl Inner {
                 }
                 Parsed::Reaction { .. } | Parsed::Ignore => {}
             }
+            if web.starred == Some(true) {
+                let _ = store.set_starred(&chat_id, key.id.as_deref().unwrap_or_default(), true, web.message_timestamp.unwrap_or_default() as i64);
+            }
             // Votes on this poll, already decrypted by the phone.
             for u in &web.poll_updates {
                 let Some(vote) = u.vote.as_option() else { continue };
@@ -1460,6 +1612,21 @@ impl Inner {
     }
 }
 
+/// The same event with every person under their canonical address.
+fn canonical_event(store: &Store, event: crate::system::GroupEvent) -> crate::system::GroupEvent {
+    use crate::system::GroupEvent::*;
+    let c = |t: Vec<String>| t.into_iter().map(|j| store.canonical(&j)).collect::<Vec<_>>();
+    match event {
+        Add { targets } => Add { targets: c(targets) },
+        Join { targets } => Join { targets: c(targets) },
+        Remove { targets } => Remove { targets: c(targets) },
+        Leave { targets } => Leave { targets: c(targets) },
+        Promote { targets } => Promote { targets: c(targets) },
+        Demote { targets } => Demote { targets: c(targets) },
+        other => other,
+    }
+}
+
 fn id_of(key: &wa::MessageKey) -> Option<String> {
     key.id.clone()
 }
@@ -1493,6 +1660,7 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
         link_preview: None,
         forwarded: 0,
         extra: None,
+        starred: false,
     }
 }
 

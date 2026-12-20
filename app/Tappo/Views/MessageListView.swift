@@ -192,7 +192,7 @@ struct MessageListView: NSViewRepresentable {
                 }
                 let newDay = previous.map { !Self.sameDay($0.timestamp, message.timestamp) } ?? true
                 if newDay { rows.append(.day(Formatters.dayHeader(message.timestamp))) }
-                let showSender = newDay || previous?.senderId != message.senderId
+                let showSender = newDay || previous?.senderId != message.senderId || previous?.kind == .system
                 rows.append(.message(message, showSender: showSender))
                 previous = message
             }
@@ -297,6 +297,13 @@ struct MessageListView: NSViewRepresentable {
                         .background(Palette.incoming.opacity(0.8))
                         .padding(.vertical, 6)
                 )
+            case .message(let message, _) where message.kind == .system:
+                return AnyView(
+                    DayHeader(text: message.text ?? "")
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 460)
+                        .frame(maxWidth: .infinity)
+                )
             case .message(let message, let showSender):
                 let onReply = parent.onReply
                 return AnyView(
@@ -327,7 +334,7 @@ struct MessageListView: NSViewRepresentable {
             switch rows[row] {
             case .day, .unread: return 38
             case .message(let m, let showSender):
-                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))"
+                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(m.starred)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))"
             }
             if let known = Self.heights[key] { return known }
             sizer.rootView = content(rows[row], parent, width: width)

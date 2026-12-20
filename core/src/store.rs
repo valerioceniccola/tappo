@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::types::{PinnedMessage, ReactionInfo, ChatMessage, ChatSummary, MessageKind, MessageStatus};
+use crate::types::{PinnedMessage, ReactionInfo, ChatMessage, ChatSummary, MessageKind, MessageStatus, StarredMessage};
 
 const SCHEMA_VERSION: i64 = 1;
 
@@ -174,6 +174,13 @@ impl Store {
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS aliases_by_canonical ON aliases (canonical);
              CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             -- Starred messages; a star may arrive before its message.
+             CREATE TABLE IF NOT EXISTS stars (
+                 chat_id TEXT NOT NULL,
+                 message_id TEXT NOT NULL,
+                 starred_at INTEGER NOT NULL,
+                 PRIMARY KEY (chat_id, message_id)
+             ) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS polls (
                  chat_id TEXT NOT NULL,
                  id TEXT NOT NULL,
@@ -366,13 +373,16 @@ impl Store {
         if !inserted {
             return Ok(false);
         }
-        let preview = crate::convert::preview_text(m.kind, m.text.as_deref());
+        let mut preview = crate::convert::preview_text(m.kind, m.text.as_deref());
+        if m.kind == MessageKind::System {
+            preview = self.resolve_people(&preview);
+        }
         self.conn.execute(
             "UPDATE chats SET last_ts = ?2, last_preview = ?3, last_from_me = ?4
              WHERE id = ?1 AND last_ts <= ?2",
             params![m.chat_id, m.timestamp, preview, m.from_me],
         )?;
-        if count_unread && !m.from_me {
+        if count_unread && !m.from_me && m.kind != MessageKind::System {
             self.conn.execute(
                 "UPDATE chats SET unread = unread + 1 WHERE id = ?1",
                 [&m.chat_id],
@@ -439,6 +449,47 @@ impl Store {
         )?;
         self.refresh_preview(chat_id)?;
         Ok(n > 0)
+    }
+
+    pub fn set_starred(&self, chat_id: &str, message_id: &str, starred: bool, at: i64) -> rusqlite::Result<()> {
+        if starred {
+            self.conn.execute(
+                "INSERT OR IGNORE INTO stars (chat_id, message_id, starred_at) VALUES (?1, ?2, ?3)",
+                params![chat_id, message_id, at],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM stars WHERE chat_id = ?1 AND message_id = ?2", params![chat_id, message_id])?;
+        }
+        Ok(())
+    }
+
+    /// Every starred message we have, newest first.
+    pub fn starred(&self) -> rusqlite::Result<Vec<StarredMessage>> {
+        let sql = format!(
+            "SELECT m.chat_id, m.id, m.ts, m.kind, m.text, m.from_me, COALESCE({}, NULLIF(m.sender_name, ''))
+             FROM stars s JOIN messages m ON m.chat_id = s.chat_id AND m.id = s.message_id
+             WHERE m.deleted = 0
+             ORDER BY m.ts DESC LIMIT 1000",
+            name_sql("m.sender_id")
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map([], |r| {
+            let kind = MessageKind::from_i64(r.get(3)?);
+            let text: Option<String> = r.get(4)?;
+            Ok(StarredMessage {
+                chat_id: r.get(0)?,
+                message_id: r.get(1)?,
+                timestamp: r.get(2)?,
+                preview: crate::convert::preview_text(kind, text.as_deref()),
+                from_me: r.get(5)?,
+                sender_name: r.get(6)?,
+            })
+        })?;
+        let mut list: Vec<StarredMessage> = rows.collect::<rusqlite::Result<_>>()?;
+        for s in &mut list {
+            s.preview = self.resolve_mentions(&s.preview);
+        }
+        Ok(list)
     }
 
     pub fn set_poll_secret(&self, chat_id: &str, id: &str, secret: &[u8]) -> rusqlite::Result<()> {
@@ -575,6 +626,14 @@ impl Store {
     }
 
     /// Our own address, so our reaction can be told apart from others'.
+    pub fn own_jid(&self) -> Option<String> {
+        self.conn
+            .query_row("SELECT value FROM meta WHERE key = 'own_jid'", [], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten()
+    }
+
     pub fn set_own_jid(&self, jid: &str) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT INTO meta (key, value) VALUES ('own_jid', ?1)
@@ -670,7 +729,7 @@ impl Store {
             let preview = if deleted {
                 crate::convert::DELETED_PREVIEW.to_string()
             } else {
-                crate::convert::preview_text(MessageKind::from_i64(kind), text.as_deref())
+                self.resolve_people(&crate::convert::preview_text(MessageKind::from_i64(kind), text.as_deref()))
             };
             self.conn.execute(
                 "UPDATE chats SET last_preview = ?2, last_from_me = ?3 WHERE id = ?1",
@@ -783,7 +842,8 @@ impl Store {
                         AND r.sender_id = (SELECT value FROM meta WHERE key = 'own_jid')),
                     CASE WHEN m.kind <> 0 OR m.text LIKE '%http%' OR m.text LIKE '%www.%'
                               -- ContextInfo.isForwarded = true, as encoded
-                              OR instr(m.raw, X'B00101') > 0 THEN m.raw END
+                              OR instr(m.raw, X'B00101') > 0 THEN m.raw END,
+                    EXISTS (SELECT 1 FROM stars s WHERE s.chat_id = m.chat_id AND s.message_id = m.id)
              FROM messages m
              LEFT JOIN messages q ON q.chat_id = m.chat_id AND q.id = m.reply_to_id
              LEFT JOIN (SELECT m2.chat_id, m2.id,
@@ -823,6 +883,7 @@ impl Store {
                     link_preview: None,
                     forwarded: 0,
                     extra: None,
+                    starred: r.get(18)?,
                 }})
             },
         )?;
@@ -830,7 +891,9 @@ impl Store {
         drop(stmt);
         let mut page: Vec<ChatMessage> = rows.into_iter().rev().map(RowMessage::finish).collect();
         for m in &mut page {
-            m.text = m.text.take().map(|t| self.resolve_mentions(&t));
+            m.text = m.text.take().map(|t| {
+                if m.kind == MessageKind::System { self.resolve_people(&t) } else { self.resolve_mentions(&t) }
+            });
             m.reply_preview = m.reply_preview.take().map(|t| self.resolve_mentions(&t));
         }
         Ok(page)
@@ -1049,6 +1112,24 @@ mod tests {
         assert_eq!(votes.iter().find(|v| v.0 == "a").unwrap().4.as_deref(), Some(&[1u8; 32][..]));
         s.set_poll_selected("g", "P", "b", &[3u8; 32]).unwrap();
         assert!(s.poll_votes("g", "P").unwrap().iter().all(|v| v.4.is_some()));
+    }
+
+    #[test]
+    fn stars() {
+        let s = Store::open_in_memory().unwrap();
+        s.set_starred("1@s.whatsapp.net", "M0", true, 5).unwrap(); // before the message
+        s.insert_message(&NewMessage {
+            chat_id: "1@s.whatsapp.net".into(),
+            id: "M0".into(),
+            sender_id: "1@s.whatsapp.net".into(),
+            timestamp: 1,
+            text: Some("ricordati".into()),
+            ..Default::default()
+        }, false).unwrap();
+        assert!(s.messages("1@s.whatsapp.net", None, 10).unwrap()[0].starred);
+        assert_eq!(s.starred().unwrap()[0].preview, "ricordati");
+        s.set_starred("1@s.whatsapp.net", "M0", false, 6).unwrap();
+        assert!(s.starred().unwrap().is_empty());
     }
 
     #[test]
