@@ -480,6 +480,7 @@ final class NativeTextCell: NSTableCellView {
             guard let self else { return }
             ReactionPicker.show(for: m, model: c.model, from: self.bubble)
         }
+        view.safeAreaRegions = []
         view.frame = l.actions
         addSubview(view)
         actions = view

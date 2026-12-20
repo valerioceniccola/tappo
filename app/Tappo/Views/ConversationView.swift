@@ -82,6 +82,15 @@ struct ConversationView: View {
         #endif
         let chat = model.selectedChat
         withEditing(stack)
+        // Room under the toolbar for Messages' header: a big photo with
+        // the name in a glass capsule under it, over the messages.
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 26) }
+        .overlay(alignment: .top) {
+            if let chat {
+                ChatHeader(chat: chat, subtitle: subtitle(chat), model: model)
+                    .ignoresSafeArea(edges: .top)
+            }
+        }
         .modifier(HiddenTitle(title: chat?.title ?? ""))
         .task(id: "\(chatId)|\(model.pendingJump?.messageId ?? "")") {
             guard let target = model.pendingJump, target.chatId == chatId else { return }
@@ -92,23 +101,8 @@ struct ConversationView: View {
         .toolbar {
             // Like Messages: the photo and the name in the middle; under the
             // name only what helps (online, typing, last seen, members).
-            ToolbarItem(placement: .principal) {
-                if let chat {
-                    let sub = subtitle(chat)
-                    HStack(spacing: 8) {
-                        ChatAvatar(chat: chat, model: model)
-                            .frame(width: 30, height: 30)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(chat.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            if !sub.isEmpty {
-                                Text(sub).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                    }
-                    .padding(.trailing, 8)
-                    .frame(maxWidth: 420)
-                    .accessibilityElement(children: .combine)
-                }
+            if #available(macOS 26.0, *) {
+                ToolbarSpacer(.flexible)
             }
             ToolbarItem {
                 Button { searching.toggle(); if !searching { query = ""; hits = [] } } label: {
@@ -1020,6 +1014,51 @@ private struct HiddenTitle: ViewModifier {
             content.navigationTitle(title).toolbar(removing: .title)
         } else {
             content.navigationTitle("")
+        }
+    }
+}
+
+/// Messages' conversation header: the photo, and under it the name (and
+/// online / typing / members, small) in a glass capsule.
+private struct ChatHeader: View {
+    let chat: ChatSummary
+    let subtitle: String
+    let model: AppModel
+
+    var body: some View {
+        VStack(spacing: -6) {
+            ChatAvatar(chat: chat, model: model)
+                .frame(width: 40, height: 40)
+                .zIndex(1)
+            VStack(spacing: 0) {
+                Text(chat.title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, subtitle.isEmpty ? 6 : 4)
+            .frame(maxWidth: 360)
+            .fixedSize(horizontal: true, vertical: false)
+            .modifier(GlassCapsule())
+        }
+        .padding(.top, 6)
+        .accessibilityElement(children: .combine)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct GlassCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: Capsule())
+        } else {
+            content.background(Capsule().fill(.regularMaterial))
         }
     }
 }

@@ -474,7 +474,9 @@ struct MessageListView: NSViewRepresentable {
                     AlbumView(messages: messages, isGroup: parent.isGroup, showSender: showSender)
                         .id(messages[0].id)
                         .padding(.horizontal, 16)
-                        .frame(width: width)
+                        // The cell's own width, whatever the column says:
+                        // a fixed width wider than the cell got cut at both ends.
+                        .frame(maxWidth: .infinity)
                         .environment(parent.model)
                 )
             case .message(let message, let showSender):
@@ -487,7 +489,9 @@ struct MessageListView: NSViewRepresentable {
                         .environment(\.jumpToMessage, JumpAction(run: parent.onJump))
                         .environment(\.bubbleMaxWidth, max((width - 32) * 0.7, 120))
                         .padding(.horizontal, 16)
-                        .frame(width: width)
+                        // The cell's own width, whatever the column says:
+                        // a fixed width wider than the cell got cut at both ends.
+                        .frame(maxWidth: .infinity)
                         .environment(parent.model)
                 )
             }
@@ -561,6 +565,10 @@ private final class HostingCell: NSTableCellView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         host.sizingOptions = []
+        // The cell lies under the toolbar and beside the sidebar's glass;
+        // without this SwiftUI pads it by the window's safe area, which
+        // shifted bubbles under the sidebar and left empty gaps.
+        host.safeAreaRegions = []
         host.frame = bounds
         host.autoresizingMask = [.width, .height]
         addSubview(host)

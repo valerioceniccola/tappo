@@ -195,6 +195,13 @@ final class ChatTable: NSTableView {
 /// comes with the chat, never before it; thin separators after the avatar.
 final class ChatRowView: NSTableRowView {
     override var interiorBackgroundStyle: NSView.BackgroundStyle { isSelected ? .emphasized : .normal }
+
+    /// The source-list style insets the cell ~10 pt more on each side; the
+    /// cell takes the whole row so its own margins are the real ones.
+    override func layout() {
+        super.layout()
+        for case let cell as NSTableCellView in subviews where cell.frame != bounds { cell.frame = bounds }
+    }
     /// The system's own focused look stays off: ours is the same whoever
     /// has the keyboard.
     override var isEmphasized: Bool {
@@ -218,7 +225,7 @@ final class ChatRowView: NSTableRowView {
         super.drawBackground(in: dirtyRect)
         if isSelected {
             NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 1), xRadius: 10, yRadius: 10).fill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: 12, yRadius: 12).fill()
             return
         }
         guard !isNextRowSelected else { return }
@@ -391,7 +398,8 @@ final class ChatCell: NSTableCellView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        let left: CGFloat = 12, right: CGFloat = 14
+        // 8 pt inside the capsule, which is 8 pt in from the sidebar.
+        let left: CGFloat = 16, right: CGFloat = 18
         avatar.frame = NSRect(x: left, y: (h - 44) / 2, width: 44, height: 44)
         let textX = left + 44 + 10
         // Name and time on top, two lines of preview under them.
