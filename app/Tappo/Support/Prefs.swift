@@ -9,6 +9,8 @@ enum Prefs {
     static let textSize = "chat.textSize"
     static let mediaCacheMB = "media.cacheMB"
     static let mediaRetentionDays = "media.retentionDays"
+    static let showOnline = "privacy.showOnline"
+    static let showTyping = "privacy.showTyping"
     static let wallpaper = "chat.wallpaper"          // Wallpaper.Kind raw value
     static let wallpaperDim = "chat.wallpaperDim"    // 0…0.85
 }

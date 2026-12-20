@@ -5,6 +5,7 @@ struct SettingsView: View {
         TabView {
             GeneralSettings().tabItem { Label("Generale", systemImage: "gearshape") }
             NotificationSettings().tabItem { Label("Notifiche", systemImage: "bell") }
+            PrivacySettings().tabItem { Label("Privacy", systemImage: "hand.raised") }
             StorageSettings().tabItem { Label("Archivio", systemImage: "internaldrive") }
             AccountSettings().tabItem { Label("Account", systemImage: "person.crop.circle") }
         }
@@ -51,6 +52,26 @@ private struct NotificationSettings: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+private struct PrivacySettings: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(Prefs.showOnline) private var online = true
+    @AppStorage(Prefs.showTyping) private var typing = true
+
+    var body: some View {
+        Form {
+            Toggle("Mostra quando sono online", isOn: $online)
+            Text("Tappo risulta online solo mentre è in primo piano. Se lo spegni, WhatsApp non ti mostra neanche quando gli altri sono online.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Toggle("Mostra quando sto scrivendo o registrando", isOn: $typing)
+            Text("Le conferme di lettura e l'ultimo accesso seguono le impostazioni privacy del telefono.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .onChange(of: online) { model.privacyChanged() }
     }
 }
 

@@ -338,8 +338,9 @@ final class AppModel {
     }
 
     /// Online while Tappo is in front (like WhatsApp on the computer).
-    private func updateOnline(_ online: Bool) {
+    private func updateOnline(_ active: Bool) {
         guard connection == .connected else { return }
+        let online = active && UserDefaults.standard.object(forKey: Prefs.showOnline) as? Bool ?? true
         core?.setOnline(online: online)
         // Contacts' presence reaches us only while we are online: ask again.
         if online, let chat = selectedChatId { core?.subscribePresence(chatId: chat) }
@@ -376,8 +377,16 @@ final class AppModel {
     private var typingSentAt = Date.distantPast
     private var typingStop: DispatchWorkItem?
 
+    func privacyChanged() {
+        updateOnline(NSApp.isActive)
+    }
+
+    private var showTyping: Bool {
+        UserDefaults.standard.object(forKey: Prefs.showTyping) as? Bool ?? true
+    }
+
     func userTyped(in chatId: String) {
-        guard connection == .connected else { return }
+        guard connection == .connected, showTyping else { return }
         if typingChat != chatId || Date().timeIntervalSince(typingSentAt) > 5 {
             if let previous = typingChat, previous != chatId { core?.sendActivity(chatId: previous, activity: .idle) }
             core?.sendActivity(chatId: chatId, activity: .typing)
@@ -399,7 +408,7 @@ final class AppModel {
     }
 
     func recording(_ on: Bool, in chatId: String) {
-        guard connection == .connected else { return }
+        guard connection == .connected, showTyping else { return }
         stopTyping()
         core?.sendActivity(chatId: chatId, activity: on ? .recording : .idle)
     }
