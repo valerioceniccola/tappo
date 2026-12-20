@@ -264,8 +264,20 @@ struct MessageListView: NSViewRepresentable {
                 if let row = rows.firstIndex(where: { $0.holds(reveal.id) }), let scroll {
                     let rect = table.rect(ofRow: row)
                     let clip = scroll.contentView
-                    clip.scroll(to: NSPoint(x: 0, y: max(rect.midY - clip.bounds.height / 2, -scroll.contentInsets.top)))
-                    scroll.reflectScrolledClipView(clip)
+                    // Centred, but never past the end: a message near the bottom
+                    // scrolled beyond it and the list jumped back (the glitch).
+                    let bottom = max(table.frame.height - clip.bounds.height + scroll.contentInsets.bottom,
+                                     -scroll.contentInsets.top)
+                    // Already on screen (under the bars): only the highlight, no scroll.
+                    let visible = NSRect(x: 0, y: clip.bounds.minY + scroll.contentInsets.top,
+                                         width: clip.bounds.width,
+                                         height: clip.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom)
+                    if !visible.contains(NSRect(x: 0, y: rect.minY, width: 1, height: rect.height)) {
+                        let y = min(max(rect.midY - clip.bounds.height / 2, -scroll.contentInsets.top), bottom)
+                        clip.scroll(to: NSPoint(x: 0, y: y))
+                        scroll.reflectScrolledClipView(clip)
+                        setBottom(clip.bounds.maxY >= table.frame.height - 24)
+                    }
                     if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) {
                         cell.wantsLayer = true
                         // Fades in quickly, stays, fades out softly: never a hard on/off.
