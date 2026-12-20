@@ -44,6 +44,7 @@ struct ConversationView: View {
     @State private var pasteMonitor: Any?
     /// More than the usual window of messages, after jumping far back.
     @State private var jumpLimit = 0
+    @State private var confirm: PendingChatAction?
     @State private var searching = false
     @State private var query = ""
     @State private var hits: [String] = []
@@ -98,6 +99,22 @@ struct ConversationView: View {
                 .help("Cerca nella chat (⌘F)")
                 .accessibilityLabel("Cerca nella chat")
             }
+            ToolbarItem {
+                if let chat = model.selectedChat {
+                    Menu {
+                        ChatMenu(chat: chat, confirm: $confirm)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .help("Altre azioni sulla chat")
+                    .accessibilityLabel("Altre azioni sulla chat")
+                }
+            }
+        }
+        .confirmationDialog(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { pending in
+            Button(pending.button, role: .destructive) { model.chatAction(pending.chatId, pending.action) }
+        } message: { pending in
+            Text(pending.message)
         }
         .onAppear {
             loadExtras()

@@ -76,7 +76,8 @@ struct PendingChatAction: Identifiable {
 }
 
 /// Right-click menu of a chat, like WhatsApp desktop; changes go to the phone too.
-private struct ChatMenu: View {
+/// The actions on a chat: right-click in the list, "…" in the chat.
+struct ChatMenu: View {
     @Environment(AppModel.self) private var model
     let chat: ChatSummary
     @Binding var confirm: PendingChatAction?
@@ -101,6 +102,12 @@ private struct ChatMenu: View {
         }
         Button(chat.archived ? "Rimuovi dall'archivio" : "Archivia chat") {
             model.chatAction(chat.id, chat.archived ? .unarchive : .archive)
+        }
+        if chat.id.hasSuffix("@s.whatsapp.net"), let number = chat.id.split(separator: "@").first {
+            Button("Copia numero") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("+" + number, forType: .string)
+            }
         }
         Divider()
         Button("Svuota chat…") {

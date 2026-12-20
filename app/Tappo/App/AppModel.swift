@@ -361,7 +361,9 @@ final class AppModel {
     }
 
     func chatAction(_ chatId: String, _ action: ChatAction) {
-        if action == .delete && selectedChatId == chatId { selectedChatId = nil }
+        // Like WhatsApp: a chat marked unread (or deleted) closes, or opening
+        // it would mark it read again at once.
+        if (action == .delete || action == .markUnread) && selectedChatId == chatId { selectedChatId = nil }
         do {
             try core?.chatAction(chatId: chatId, action: action)
         } catch {
