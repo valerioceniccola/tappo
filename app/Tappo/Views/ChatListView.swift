@@ -68,7 +68,9 @@ private struct SidebarSearchField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 7) {
+        // Measured on Messages: 35 pt tall, glass 15 pt in front of the
+        // glass icon, 9 pt from it to the text, a light rim.
+        HStack(spacing: 9) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -89,8 +91,9 @@ private struct SidebarSearchField: View {
                 .accessibilityLabel("Cancella la ricerca")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
+        .padding(.leading, 15)
+        .padding(.trailing, 12)
+        .frame(height: 35)
         .modifier(SearchCapsule())
         .contentShape(Capsule())
         .onTapGesture { focused = true }
@@ -105,7 +108,10 @@ private struct SidebarSearchField: View {
 private struct SearchCapsule: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Capsule())
+            content
+                .background(Capsule().fill(Color.white.opacity(0.05)))
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
         } else {
             content
                 .background(Capsule().fill(.quaternary))
