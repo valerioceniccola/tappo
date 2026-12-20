@@ -96,7 +96,17 @@ final class AppModel {
         // `-TappoSnapshot <png>` renders the open chat's last bubbles to a file
         // (works with the screen locked, where screenshots don't).
         if let path = UserDefaults.standard.string(forKey: "TappoSnapshot") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.snapshot(to: path) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                Task { @MainActor in
+                    // The renderer runs no `.task`: draw the maps first.
+                    if let id = self?.selectedChatId, let all = try? self?.core?.messages(chatId: id, beforeTimestamp: nil, limit: 400) {
+                        for m in all where m.kind == .location && m.extra?.mapThumbnail == nil {
+                            _ = await MapSnapshots.image(m.extra?.latitude, m.extra?.longitude)
+                        }
+                    }
+                    self?.snapshot(to: path)
+                }
+            }
         }
         // `-TappoWindowSnapshot <png>` draws the window to a file, chats and all.
         if let path = UserDefaults.standard.string(forKey: "TappoWindowSnapshot") {
@@ -127,6 +137,10 @@ final class AppModel {
         // `-TappoSnapshotReplies YES`: only short replies, to check quotes.
         if UserDefaults.standard.bool(forKey: "TappoSnapshotReplies") {
             messages = messages.filter { $0.replyPreview != nil && ($0.text?.count ?? 99) < 25 }
+        }
+        // `-TappoSnapshotSpecial YES`: only polls, places and contacts.
+        if UserDefaults.standard.bool(forKey: "TappoSnapshotSpecial") {
+            messages = messages.filter { [.poll, .location, .contact].contains($0.kind) || $0.extra?.viewOnce == true }
         }
         messages = Array(messages.suffix(14))
         let isGroup = chats.first { $0.id == id }?.isGroup ?? id.hasSuffix("@g.us")

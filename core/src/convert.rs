@@ -2,7 +2,7 @@
 
 use whatsapp_rust::prelude::*;
 
-use crate::types::{LinkPreview, MediaInfo, MessageKind};
+use crate::types::{ContactCard, LinkPreview, MediaInfo, MessageExtra, MessageKind};
 
 pub const DELETED_PREVIEW: &str = "🚫 Messaggio eliminato";
 
@@ -15,6 +15,8 @@ pub enum Parsed {
     /// "Delete for everyone".
     Revoke { target_id: String },
     Reaction { target_id: String, emoji: String },
+    /// An encrypted poll vote.
+    PollVote { poll_id: String, payload: Vec<u8>, iv: Vec<u8> },
     /// Pinned (for `duration_secs`, 0 = until unpinned) or unpinned.
     Pin { target_id: String, pin: bool, duration_secs: u32 },
     /// Protocol traffic with nothing to show (key shares, sync notices…).
@@ -61,6 +63,17 @@ pub fn parse(message: &wa::Message) -> Parsed {
         return match p.r#type {
             Some(Type::PIN_FOR_ALL) => Parsed::Pin { target_id, pin: true, duration_secs },
             Some(Type::UNPIN_FOR_ALL) => Parsed::Pin { target_id, pin: false, duration_secs: 0 },
+            _ => Parsed::Ignore,
+        };
+    }
+    if let Some(u) = base.poll_update_message.as_option() {
+        let poll_id = u.poll_creation_message_key.as_option().and_then(|k| k.id.clone()).unwrap_or_default();
+        return match u.vote.as_option() {
+            Some(v) if !poll_id.is_empty() => Parsed::PollVote {
+                poll_id,
+                payload: v.enc_payload.clone().unwrap_or_default(),
+                iv: v.enc_iv.clone().unwrap_or_default(),
+            },
             _ => Parsed::Ignore,
         };
     }
@@ -184,6 +197,29 @@ fn first_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn contact_cards_and_locations() {
+        let card = contact_card(None, Some("BEGIN:VCARD\nVERSION:3.0\nFN:Mario Rossi\nitem1.TEL;waid=393331234567:+39 333 123 4567\nTEL;TYPE=HOME:06 1234\nEND:VCARD"));
+        assert_eq!(card.name, "Mario Rossi");
+        assert_eq!(card.phones, vec!["+39 333 123 4567", "06 1234"]);
+
+        let mut m = wa::Message::default();
+        let mut l = wa::message::LocationMessage::default();
+        l.degrees_latitude = Some(41.9);
+        l.degrees_longitude = Some(12.5);
+        l.name = Some("Colosseo".into());
+        m.location_message = whatsapp_rust::waproto::protobuf::MessageField::some(l);
+        let e = extra(&m).unwrap();
+        assert_eq!((e.latitude, e.longitude, e.place_name.as_deref()), (Some(41.9), Some(12.5), Some("Colosseo")));
+        assert!(!e.view_once);
+
+        let mut img = wa::message::ImageMessage::default();
+        img.view_once = Some(true);
+        let mut m = wa::Message::default();
+        m.image_message = whatsapp_rust::waproto::protobuf::MessageField::some(img);
+        assert!(extra(&m).unwrap().view_once);
+    }
+
     use super::*;
 
     #[test]
@@ -312,4 +348,93 @@ pub fn reply_sender_of(raw: &[u8]) -> Option<String> {
     let m = protobuf_codec::message_decode(raw).ok()?;
     let ctx = m.get_base_message().context_info()?;
     ctx.participant.clone().filter(|p| !p.is_empty())
+}
+
+/// The protobuf kept on disk: the innermost message, still marked "view
+/// once" when it came in one of the old wrappers that unwrapping drops.
+pub fn stored_raw(message: &wa::Message) -> Vec<u8> {
+    let base = message.get_base_message();
+    if message.is_view_once() && !base.is_view_once() {
+        let mut copy = base.clone();
+        if let Some(i) = copy.image_message.as_option_mut() {
+            i.view_once = Some(true);
+        } else if let Some(v) = copy.video_message.as_option_mut() {
+            v.view_once = Some(true);
+        } else if let Some(a) = copy.audio_message.as_option_mut() {
+            a.view_once = Some(true);
+        }
+        return protobuf_codec::message_to_vec(&copy);
+    }
+    protobuf_codec::message_to_vec(base)
+}
+
+/// The poll's secret, needed to read its (encrypted) votes.
+pub fn message_secret(message: &wa::Message) -> Option<Vec<u8>> {
+    let mut current = message;
+    for _ in 0..4 {
+        if let Some(secret) = current.message_context_info.as_option().and_then(|c| c.message_secret.clone()) {
+            if !secret.is_empty() {
+                return Some(secret);
+            }
+        }
+        match current.device_sent_message.as_option().and_then(|d| d.message.as_option()) {
+            Some(inner) => current = inner,
+            None => break,
+        }
+    }
+    None
+}
+
+/// Locations, contact cards, poll options and "view once".
+pub fn extra(message: &wa::Message) -> Option<MessageExtra> {
+    let m = message.get_base_message();
+    let mut e = MessageExtra { view_once: m.is_view_once(), ..Default::default() };
+    if let Some(l) = m.location_message.as_option() {
+        e.latitude = l.degrees_latitude;
+        e.longitude = l.degrees_longitude;
+        e.place_name = l.name.clone().filter(|s| !s.is_empty());
+        e.place_address = l.address.clone().filter(|s| !s.is_empty());
+        e.map_thumbnail = non_empty(&l.jpeg_thumbnail);
+    } else if let Some(l) = m.live_location_message.as_option() {
+        e.latitude = l.degrees_latitude;
+        e.longitude = l.degrees_longitude;
+        e.map_thumbnail = non_empty(&l.jpeg_thumbnail);
+    } else if let Some(c) = m.contact_message.as_option() {
+        e.contacts.push(contact_card(c.display_name.as_deref(), c.vcard.as_deref()));
+    } else if let Some(a) = m.contacts_array_message.as_option() {
+        for c in &a.contacts {
+            e.contacts.push(contact_card(c.display_name.as_deref(), c.vcard.as_deref()));
+        }
+    } else if let Some(p) = m
+        .poll_creation_message
+        .as_option()
+        .or(m.poll_creation_message_v2.as_option())
+        .or(m.poll_creation_message_v3.as_option())
+    {
+        e.poll_options = p.options.iter().filter_map(|o| o.option_name.clone()).collect();
+        e.poll_multiple = p.selectable_options_count.unwrap_or(0) != 1;
+    } else if !e.view_once {
+        return None;
+    }
+    Some(e)
+}
+
+/// Name and phone numbers from a vCard.
+fn contact_card(display: Option<&str>, vcard: Option<&str>) -> ContactCard {
+    let mut name = display.unwrap_or_default().to_string();
+    let mut phones = Vec::new();
+    for line in vcard.unwrap_or_default().lines() {
+        let line = line.trim();
+        let Some((key, value)) = line.split_once(':') else { continue };
+        let key = key.to_ascii_uppercase();
+        if name.is_empty() && (key == "FN" || key.starts_with("FN;")) {
+            name = value.to_string();
+        } else if key.starts_with("TEL") || key.contains(".TEL") {
+            // "item1.TEL;waid=39333…:+39 333 …"
+            if !value.trim().is_empty() {
+                phones.push(value.trim().to_string());
+            }
+        }
+    }
+    ContactCard { name, phones }
 }

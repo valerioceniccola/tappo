@@ -48,6 +48,8 @@ pub struct ChatMessage {
     pub link_preview: Option<LinkPreview>,
     /// 0 not forwarded, 1 forwarded, 2 forwarded many times.
     pub forwarded: u8,
+    /// Locations, contact cards, polls, "view once".
+    pub extra: Option<MessageExtra>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
@@ -262,4 +264,32 @@ pub struct OutgoingMedia {
     pub gif: bool,
     /// Voice notes: 64 loudness samples, 0–100.
     pub waveform: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
+pub struct MessageExtra {
+    /// Media that WhatsApp shows only on the phone.
+    pub view_once: bool,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub place_name: Option<String>,
+    pub place_address: Option<String>,
+    /// The small map WhatsApp puts in the message.
+    pub map_thumbnail: Option<Vec<u8>>,
+    pub contacts: Vec<ContactCard>,
+    pub poll_options: Vec<String>,
+    pub poll_multiple: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ContactCard {
+    pub name: String,
+    pub phones: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PollOptionResult {
+    pub name: String,
+    pub votes: u32,
+    pub mine: bool,
 }

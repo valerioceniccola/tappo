@@ -277,6 +277,14 @@ struct MessageBubble: View {
         } else if message.kind == .text {
             Text(MessageFormatter.format(message.text ?? ""))
                 .font(.system(size: textSize))
+        } else if let extra = message.extra, extra.viewOnce {
+            VStack(alignment: .leading, spacing: 2) { ViewOnceView(kind: message.kind) }
+        } else if message.kind == .location, let extra = message.extra, extra.latitude != nil {
+            LocationView(extra: extra, live: extra.placeName == nil && message.text == "Posizione in tempo reale")
+        } else if message.kind == .contact, let extra = message.extra, !extra.contacts.isEmpty {
+            ContactsView(cards: extra.contacts)
+        } else if message.kind == .poll, let extra = message.extra, !extra.pollOptions.isEmpty {
+            PollView(message: message, extra: extra)
         } else if let info = message.media {
             VStack(alignment: .leading, spacing: 4) {
                 switch message.kind {

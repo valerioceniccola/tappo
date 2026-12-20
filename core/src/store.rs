@@ -56,6 +56,7 @@ impl RowMessage {
             msg.media = media;
             msg.link_preview = link;
             msg.forwarded = crate::convert::forwarded(&proto);
+            msg.extra = crate::convert::extra(&proto);
         }
         msg
     }
@@ -173,6 +174,26 @@ impl Store {
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS aliases_by_canonical ON aliases (canonical);
              CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS polls (
+                 chat_id TEXT NOT NULL,
+                 id TEXT NOT NULL,
+                 secret BLOB NOT NULL,
+                 PRIMARY KEY (chat_id, id)
+             ) WITHOUT ROWID;
+             -- One row per voter (their latest vote). `selected` holds the
+             -- chosen options' 32-byte hashes once known (history sync gives
+             -- them in clear; live votes are decrypted when first shown).
+             CREATE TABLE IF NOT EXISTS poll_votes (
+                 chat_id TEXT NOT NULL,
+                 poll_id TEXT NOT NULL,
+                 voter TEXT NOT NULL,
+                 voter_raw TEXT NOT NULL,
+                 ts INTEGER NOT NULL,
+                 enc_payload BLOB,
+                 enc_iv BLOB,
+                 selected BLOB,
+                 PRIMARY KEY (chat_id, poll_id, voter)
+             ) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pins (
                  chat_id TEXT NOT NULL,
                  message_id TEXT NOT NULL,
@@ -418,6 +439,65 @@ impl Store {
         )?;
         self.refresh_preview(chat_id)?;
         Ok(n > 0)
+    }
+
+    pub fn set_poll_secret(&self, chat_id: &str, id: &str, secret: &[u8]) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO polls (chat_id, id, secret) VALUES (?1, ?2, ?3)",
+            params![chat_id, id, secret],
+        )?;
+        Ok(())
+    }
+
+    pub fn poll_secret(&self, chat_id: &str, id: &str) -> rusqlite::Result<Option<Vec<u8>>> {
+        self.conn
+            .query_row("SELECT secret FROM polls WHERE chat_id = ?1 AND id = ?2", params![chat_id, id], |r| r.get(0))
+            .optional()
+    }
+
+    /// A voter's vote; an older one never replaces a newer one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_poll_vote(
+        &self,
+        chat_id: &str,
+        poll_id: &str,
+        voter: &str,
+        voter_raw: &str,
+        ts: i64,
+        encrypted: Option<(&[u8], &[u8])>,
+        selected: Option<&[u8]>,
+    ) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO poll_votes (chat_id, poll_id, voter, voter_raw, ts, enc_payload, enc_iv, selected)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (chat_id, poll_id, voter) DO UPDATE SET
+                 voter_raw = ?4, ts = ?5, enc_payload = ?6, enc_iv = ?7, selected = ?8
+             WHERE excluded.ts >= poll_votes.ts",
+            params![chat_id, poll_id, voter, voter_raw, ts, encrypted.map(|e| e.0), encrypted.map(|e| e.1), selected],
+        )?;
+        Ok(())
+    }
+
+    /// (voter, voter as addressed, encrypted payload and iv, selected hashes).
+    #[allow(clippy::type_complexity)]
+    pub fn poll_votes(
+        &self,
+        chat_id: &str,
+        poll_id: &str,
+    ) -> rusqlite::Result<Vec<(String, String, Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT voter, voter_raw, enc_payload, enc_iv, selected FROM poll_votes WHERE chat_id = ?1 AND poll_id = ?2",
+        )?;
+        let rows = stmt.query_map(params![chat_id, poll_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        rows.collect()
+    }
+
+    pub fn set_poll_selected(&self, chat_id: &str, poll_id: &str, voter: &str, selected: &[u8]) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE poll_votes SET selected = ?4 WHERE chat_id = ?1 AND poll_id = ?2 AND voter = ?3",
+            params![chat_id, poll_id, voter, selected],
+        )?;
+        Ok(())
     }
 
     /// Pins or unpins a message. `expires_at` 0 keeps it until unpinned.
@@ -742,6 +822,7 @@ impl Store {
                     media: None,
                     link_preview: None,
                     forwarded: 0,
+                    extra: None,
                 }})
             },
         )?;
@@ -955,6 +1036,19 @@ mod tests {
         s.delete_message("1@s.whatsapp.net", "ABC").unwrap();
         let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
         assert!(m.deleted && m.text.is_none() && m.reactions.is_empty());
+    }
+
+    #[test]
+    fn poll_votes_keep_the_latest() {
+        let s = Store::open_in_memory().unwrap();
+        s.set_poll_vote("g", "P", "a", "a", 10, None, Some(&[1u8; 32])).unwrap();
+        s.set_poll_vote("g", "P", "a", "a", 5, None, Some(&[2u8; 32])).unwrap(); // older: ignored
+        s.set_poll_vote("g", "P", "b", "b", 7, Some((&[9u8], &[8u8])), None).unwrap();
+        let votes = s.poll_votes("g", "P").unwrap();
+        assert_eq!(votes.len(), 2);
+        assert_eq!(votes.iter().find(|v| v.0 == "a").unwrap().4.as_deref(), Some(&[1u8; 32][..]));
+        s.set_poll_selected("g", "P", "b", &[3u8; 32]).unwrap();
+        assert!(s.poll_votes("g", "P").unwrap().iter().all(|v| v.4.is_some()));
     }
 
     #[test]

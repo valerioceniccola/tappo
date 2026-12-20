@@ -424,6 +424,62 @@ impl TappoCore {
         Ok(())
     }
 
+    /// A poll's options with their votes. Live votes arrive encrypted and
+    /// are decrypted here the first time (network-free, but needs the
+    /// client for LID/phone aliases): call it off the main thread.
+    pub fn poll_results(&self, chat_id: String, poll_id: String) -> Result<Vec<PollOptionResult>, CoreError> {
+        let (options, votes, secret, creator) = {
+            let store = self.inner.store.lock().unwrap();
+            let Some((raw, sender)) = store.raw_message(&chat_id, &poll_id)? else { return Ok(Vec::new()) };
+            let proto = protobuf_codec::message_decode(&raw).map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+            let options = convert::extra(&proto).map(|e| e.poll_options).unwrap_or_default();
+            let from_me = store.message_origin(&chat_id, &poll_id)?.map(|o| o.0).unwrap_or(false);
+            (options, store.poll_votes(&chat_id, &poll_id)?, store.poll_secret(&chat_id, &poll_id)?, (from_me, sender))
+        };
+        let client = self.inner.client.lock().unwrap().clone();
+        let own = client.as_ref().and_then(|c| c.pn()).map(|j| j.to_non_ad_string()).unwrap_or_default();
+        let creator_jid = if creator.0 { own.clone() } else { creator.1.clone() };
+        let hashes: Vec<[u8; 32]> = options.iter().map(|o| whatsapp_rust::wacore::poll::compute_option_hash(o)).collect();
+        let mut counts = vec![0u32; options.len()];
+        let mut mine = vec![false; options.len()];
+        for (voter, voter_raw, payload, iv, selected) in votes {
+            let selected = match selected {
+                Some(s) => s,
+                None => {
+                    let (Some(payload), Some(iv), Some(secret), Some(client)) = (&payload, &iv, &secret, &client) else { continue };
+                    let voter_jid = if voter == "me" { own.clone() } else { voter_raw.clone() };
+                    let (Ok(creator_j), Ok(voter_j)) = (creator_jid.parse::<Jid>(), voter_jid.parse::<Jid>()) else { continue };
+                    let ciphertext = whatsapp_rust::wacore::poll::PollVoteCiphertext { enc_payload: payload, enc_iv: iv };
+                    let result = self.rt.block_on(client.polls().decrypt_vote_raw(ciphertext, secret, &poll_id, &creator_j, &voter_j));
+                    match result {
+                        Ok(list) => {
+                            let flat = list.concat();
+                            let _ = self.inner.store.lock().unwrap().set_poll_selected(&chat_id, &poll_id, &voter, &flat);
+                            flat
+                        }
+                        Err(e) => {
+                            log(&format!("poll vote: {e}"));
+                            continue;
+                        }
+                    }
+                }
+            };
+            for chunk in selected.chunks(32) {
+                if let Some(i) = hashes.iter().position(|h| h.as_slice() == chunk) {
+                    counts[i] += 1;
+                    if voter == "me" {
+                        mine[i] = true;
+                    }
+                }
+            }
+        }
+        Ok(options
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| PollOptionResult { name, votes: counts[i], mine: mine[i] })
+            .collect())
+    }
+
     /// Ids of the chat's messages containing `query`, oldest first.
     pub fn search_in_chat(&self, chat_id: String, query: String) -> Result<Vec<String>, CoreError> {
         let query = query.trim();
@@ -1147,8 +1203,13 @@ impl Inner {
                     reply_to_id: c.reply_to_id,
                     reply_preview: c.reply_preview,
                     reply_sender_id: c.reply_sender.map(|s| store.canonical(&s)),
-                    raw: Some(protobuf_codec::message_to_vec(m.message.get_base_message())),
+                    raw: Some(convert::stored_raw(&m.message)),
                 };
+                if let Some(secret) = convert::message_secret(&m.message) {
+                    if msg.kind == MessageKind::Poll {
+                        let _ = store.set_poll_secret(&chat_id, &msg.id, &secret);
+                    }
+                }
                 if store.insert_message(&msg, true).unwrap_or(false) && !msg.from_me {
                     incoming = Some(msg);
                 }
@@ -1169,6 +1230,19 @@ impl Inner {
                 drop(store);
                 self.notify_chat(&chat_id);
                 return;
+            }
+            Parsed::PollVote { poll_id, payload, iv } => {
+                let voter_raw = src.sender.to_non_ad_string();
+                let voter = if src.is_from_me { "me".to_string() } else { sender_id.clone() };
+                let _ = store.set_poll_vote(
+                    &chat_id,
+                    &poll_id,
+                    &voter,
+                    &voter_raw,
+                    info.timestamp.as_secs(),
+                    Some((&payload, &iv)),
+                    None,
+                );
             }
             Parsed::Pin { target_id, pin, duration_secs } => {
                 let at = info.timestamp.as_secs();
@@ -1316,10 +1390,21 @@ impl Inner {
                             reply_to_id: c.reply_to_id,
                             reply_preview: c.reply_preview,
                     reply_sender_id: c.reply_sender.map(|s| store.canonical(&s)),
-                            raw: Some(protobuf_codec::message_to_vec(message.get_base_message())),
+                            raw: Some(convert::stored_raw(message)),
                         },
                         false,
                     );
+                    if c.kind == MessageKind::Poll {
+                        let secret = web.message_secret.clone().or_else(|| convert::message_secret(message));
+                        if let Some(secret) = secret.filter(|s| !s.is_empty()) {
+                            let _ = store.set_poll_secret(&chat_id, key.id.as_deref().unwrap_or_default(), &secret);
+                        }
+                    }
+                }
+                Parsed::PollVote { poll_id, payload, iv } => {
+                    let voter = if from_me { "me".to_string() } else { sender_id.clone() };
+                    let ts = web.message_timestamp.unwrap_or_default() as i64;
+                    let _ = store.set_poll_vote(&chat_id, &poll_id, &voter, &sender_raw, ts, Some((&payload, &iv)), None);
                 }
                 Parsed::Edit { target_id, content } => {
                     let _ = store.edit_message(&chat_id, &target_id, content.kind, content.text.as_deref());
@@ -1333,6 +1418,21 @@ impl Inner {
                     let _ = store.set_pin(&chat_id, &target_id, pin, at, expires);
                 }
                 Parsed::Reaction { .. } | Parsed::Ignore => {}
+            }
+            // Votes on this poll, already decrypted by the phone.
+            for u in &web.poll_updates {
+                let Some(vote) = u.vote.as_option() else { continue };
+                let Some(k) = u.poll_update_message_key.as_option() else { continue };
+                let voter = if k.from_me == Some(true) {
+                    "me".to_string()
+                } else {
+                    let raw = k.participant.clone().or(k.remote_jid.clone()).unwrap_or_default();
+                    store.canonical(&raw)
+                };
+                let selected: Vec<u8> = vote.selected_options.concat();
+                let ts = u.sender_timestamp_ms.unwrap_or_default() / 1000;
+                let poll_id = key.id.clone().unwrap_or_default();
+                let _ = store.set_poll_vote(&chat_id, &poll_id, &voter, &voter, ts, None, Some(&selected));
             }
             for r in &web.reactions {
                 let target = id_of(key);
@@ -1392,6 +1492,7 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
         media: None,
         link_preview: None,
         forwarded: 0,
+        extra: None,
     }
 }
 
