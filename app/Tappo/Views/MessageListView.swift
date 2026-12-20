@@ -101,7 +101,8 @@ struct MessageListView: NSViewRepresentable {
             table.style = .plain
             table.backgroundColor = .clear
             table.selectionHighlightStyle = .none
-            table.intercellSpacing = NSSize(width: 0, height: 3)
+            // 5 pt between bubbles of one sender, as in Messages.
+            table.intercellSpacing = NSSize(width: 0, height: 5)
             table.rowHeight = 40
             table.gridStyleMask = []
             table.focusRingType = .none
