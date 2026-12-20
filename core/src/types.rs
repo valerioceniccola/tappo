@@ -237,7 +237,7 @@ pub enum PinChoice {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct OutgoingMedia {
     pub path: String,
-    /// Image, Video or Document.
+    /// Image, Video, Voice or Document.
     pub kind: MessageKind,
     pub mimetype: String,
     pub file_name: Option<String>,
@@ -248,4 +248,6 @@ pub struct OutgoingMedia {
     pub seconds: u32,
     /// A video that plays like a GIF: looping, silent.
     pub gif: bool,
+    /// Voice notes: 64 loudness samples, 0–100.
+    pub waveform: Option<Vec<u8>>,
 }

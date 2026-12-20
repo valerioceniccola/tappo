@@ -41,6 +41,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Tappo
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.social-networking
         INFOPLIST_KEY_NSHumanReadableCopyright: "MIT License"
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Tappo usa il microfono solo per registrare le note vocali che invii."
         SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Generated
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/../core/target/universal-release
         OTHER_LDFLAGS: "-ltappo_core -framework Security -framework SystemConfiguration -framework CoreFoundation"

@@ -162,7 +162,8 @@ struct ConversationView: View {
                 unseen += 1
             }
 
-            ComposerView(draft: $draft, attachments: $attachments, focused: $composerFocused) {
+            ComposerView(draft: $draft, attachments: $attachments, focused: $composerFocused,
+                         onVoice: { model.send(voice: $0, in: chatId) }) {
                 if let editing = model.editing {
                     model.edit(editing, to: draft)
                 } else if !attachments.isEmpty {
@@ -327,8 +328,11 @@ struct ComposerView: View {
     @Binding var draft: String
     @Binding var attachments: [URL]
     var focused: FocusState<Bool>.Binding
+    let onVoice: (VoiceRecorder.Recording) -> Void
     let onSend: () -> Void
     @State private var emojiShown = false
+    @ObservedObject private var recorder = VoiceRecorder.shared
+    @State private var micDenied = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -380,6 +384,11 @@ struct ComposerView: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 8)
             }
+            if recorder.isRecording {
+                RecordingBar(recorder: recorder, onSend: {
+                    if let recording = recorder.stop() { onVoice(recording) } else { NSSound.beep() }
+                })
+            } else {
             HStack(alignment: .bottom, spacing: 10) {
                 Button(action: pickFiles) {
                     Image(systemName: "paperclip")
@@ -434,6 +443,28 @@ struct ComposerView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 18).fill(Palette.incoming))
+                if showsMic {
+                    Button {
+                        Task { micDenied = !(await recorder.start()) }
+                    } label: {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Palette.accent)
+                            .frame(width: 26, height: 34)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.connection != .connected)
+                    .help("Registra una nota vocale")
+                    .accessibilityLabel("Registra una nota vocale")
+                    .alert("Tappo non può usare il microfono", isPresented: $micDenied) {
+                        Button("Apri Impostazioni di Sistema") {
+                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                        }
+                        Button("Annulla", role: .cancel) {}
+                    } message: {
+                        Text("Consenti l'accesso in Impostazioni di Sistema > Privacy e sicurezza > Microfono.")
+                    }
+                } else {
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: 26))
@@ -443,8 +474,10 @@ struct ComposerView: View {
                 .disabled(!canSend)
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityLabel("Invia")
+                }
             }
             .padding(12)
+            }
         }
         .background(.bar)
     }
@@ -452,6 +485,11 @@ struct ComposerView: View {
     private var canSend: Bool {
         (!attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && model.connection == .connected
+    }
+
+    /// Like WhatsApp: the microphone while there is nothing to send.
+    private var showsMic: Bool {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty && model.editing == nil
     }
 
     private func pickFiles() {
@@ -589,5 +627,46 @@ private struct AttachmentTile: View {
                 return NSImage(cgImage: cg, size: NSSize(width: 64, height: 64))
             }.value
         }
+    }
+}
+
+/// While recording: discard, a red dot with the time and live bars, send.
+private struct RecordingBar: View {
+    @ObservedObject var recorder: VoiceRecorder
+    let onSend: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { recorder.cancel() } label: {
+                Image(systemName: "trash").font(.system(size: 16)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Annulla la registrazione")
+            .accessibilityLabel("Annulla la registrazione")
+            Circle().fill(.red).frame(width: 8, height: 8)
+            Text(Self.time(recorder.elapsed)).monospacedDigit().foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(Array(recorder.levels.enumerated()), id: \.offset) { _, level in
+                    Capsule().fill(Color.secondary).frame(width: 3, height: max(3, CGFloat(level) * 22))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(height: 24)
+            .accessibilityHidden(true)
+            Button(action: onSend) {
+                Image(systemName: "arrow.up.circle.fill").font(.system(size: 26)).foregroundStyle(Palette.accent)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.return, modifiers: [])
+            .accessibilityLabel("Invia la nota vocale")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .onExitCommand { recorder.cancel() }
+    }
+
+    static func time(_ t: TimeInterval) -> String {
+        let s = Int(t)
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 }

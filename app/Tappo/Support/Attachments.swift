@@ -37,7 +37,8 @@ enum Attachments {
             width: 0,
             height: 0,
             seconds: 0,
-            gif: false
+            gif: false,
+            waveform: nil
         )
     }
 
@@ -72,7 +73,8 @@ enum Attachments {
             width: UInt32(cg.width),
             height: UInt32(cg.height),
             seconds: 0,
-            gif: false
+            gif: false,
+            waveform: nil
         )
     }
 
@@ -110,7 +112,8 @@ enum Attachments {
             width: UInt32(abs(size.width)),
             height: UInt32(abs(size.height)),
             seconds: UInt32(max(1, duration.seconds.rounded())),
-            gif: false
+            gif: false,
+            waveform: nil
         )
     }
 
@@ -176,7 +179,8 @@ enum Attachments {
             width: UInt32(width),
             height: UInt32(height),
             seconds: UInt32(max(1, time.rounded())),
-            gif: true
+            gif: true,
+            waveform: nil
         )
     }
 

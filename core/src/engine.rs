@@ -504,7 +504,7 @@ impl TappoCore {
         };
 
         let kind = match media.kind {
-            MessageKind::Image | MessageKind::Video => media.kind,
+            MessageKind::Image | MessageKind::Video | MessageKind::Voice => media.kind,
             _ => MessageKind::Document,
         };
         let ext = media::extension(Some(&media.mimetype), media.file_name.as_deref());
@@ -556,6 +556,25 @@ impl TappoCore {
                     }
                     m.video_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
                 }
+                MessageKind::Voice => {
+                    let mut x = wa::message::AudioMessage::default();
+                    x.mimetype = Some(media.mimetype.clone());
+                    x.file_length = Some(len);
+                    x.seconds = Some(media.seconds);
+                    x.ptt = Some(true);
+                    x.waveform = media.waveform.clone();
+                    x.context_info = ctx();
+                    if let Some(up) = up {
+                        x.url = Some(up.url.clone());
+                        x.direct_path = Some(up.direct_path.clone());
+                        x.media_key = Some(up.media_key.to_vec());
+                        x.file_enc_sha256 = Some(up.file_enc_sha256.to_vec());
+                        x.file_sha256 = Some(up.file_sha256.to_vec());
+                        x.media_key_timestamp = Some(up.media_key_timestamp);
+                        x.streaming_sidecar = up.streaming_sidecar.clone();
+                    }
+                    m.audio_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+                }
                 _ => {
                     let mut x = wa::message::DocumentMessage::default();
                     fill!(x);
@@ -597,6 +616,7 @@ impl TappoCore {
         let media_type = match kind {
             MessageKind::Image => whatsapp_rust::download::MediaType::Image,
             MessageKind::Video => whatsapp_rust::download::MediaType::Video,
+            MessageKind::Voice => whatsapp_rust::download::MediaType::Audio,
             _ => whatsapp_rust::download::MediaType::Document,
         };
         let inner = self.inner.clone();

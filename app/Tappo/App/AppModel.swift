@@ -235,6 +235,29 @@ final class AppModel {
         }
     }
 
+    func send(voice: VoiceRecorder.Recording, in chatId: String) {
+        let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
+        replyingTo = nil
+        let media = OutgoingMedia(
+            path: voice.url.path,
+            kind: .voice,
+            mimetype: "audio/ogg; codecs=opus",
+            fileName: nil,
+            caption: nil,
+            thumbnailJpeg: nil,
+            width: 0,
+            height: 0,
+            seconds: UInt32(max(1, voice.seconds.rounded())),
+            gif: false,
+            waveform: voice.waveform
+        )
+        do {
+            try core?.sendMedia(chatId: chatId, media: media, replyToId: reply)
+        } catch {
+            NSSound.beep()
+        }
+    }
+
     func forward(_ message: ChatMessage, to chats: [String]) {
         guard !chats.isEmpty else { return }
         let core = core
