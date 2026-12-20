@@ -28,7 +28,13 @@ struct MainView: View {
         NavigationSplitView {
             ChatListView()
                 .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
+                // As in Messages: no sidebar button (Vista ▸ Mostra/Nascondi
+                // barra laterale and ⌃⌘S still work).
+                .toolbar(removing: .sidebarToggle)
                 .toolbar {
+                    if #available(macOS 26.0, *) {
+                        ToolbarSpacer(.flexible)
+                    }
                     // Messages' filter button: a menu with the views of the
                     // list, and the starred messages.
                     ToolbarItem {

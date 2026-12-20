@@ -74,6 +74,12 @@ struct MessageListView: NSViewRepresentable {
                 }
                 panes.append(pane)
                 for other in panes.dropLast() where !other.scroll.isHidden { other.scroll.isHidden = true }
+                // A kept pane may have been hidden through a window resize:
+                // give it the current size before showing it.
+                if pane.scroll.frame != container.bounds {
+                    pane.scroll.frame = container.bounds
+                    pane.scroll.tile()
+                }
                 pane.scroll.isHidden = false
                 while panes.count > Self.kept {
                     panes.removeFirst().scroll.removeFromSuperview()

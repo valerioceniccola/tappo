@@ -197,8 +197,10 @@ struct ConversationView: View {
                 }
             }
             ZStack {
-            // In the stack rather than as a background, so it stays below the toolbar.
+            // Under the toolbar and the sidebar's glass too, as in Messages:
+            // no band of window background between the sidebar and the chat.
             WallpaperView()
+                .ignoresSafeArea(edges: [.top, .leading])
             MessageListView(
                 chatId: chatId,
                 // Right after switching, the state still holds the previous

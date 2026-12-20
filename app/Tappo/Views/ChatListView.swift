@@ -10,6 +10,10 @@ struct ChatListView: View {
         #endif
         @Bindable var model = model
         VStack(spacing: 0) {
+            SidebarSearchField(text: $model.searchText)
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
             // Like Messages: the active filter's name over the list.
             if model.filter != .all {
                 HStack {
@@ -46,8 +50,6 @@ struct ChatListView: View {
         } message: { pending in
             Text(pending.message)
         }
-        .searchable(text: $model.searchText, placement: .sidebar, prompt: "Cerca")
-        .modifier(SearchShortcut())
         .navigationTitle("Chat")
     }
 
@@ -59,21 +61,55 @@ struct ChatListView: View {
     }
 }
 
-/// Cmd+F moves the focus to the chat search (macOS 15 and later).
-private struct SearchShortcut: ViewModifier {
+/// Messages' search capsule: 36 pt tall, glass, a large "Cerca". Cmd+F
+/// focuses it, Esc clears it.
+private struct SidebarSearchField: View {
+    @Binding var text: String
     @FocusState private var focused: Bool
 
-    func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
-            content
-                .searchFocused($focused)
-                .background {
-                    Button("Cerca") { focused = true }
-                        .keyboardShortcut("f", modifiers: .command)
-                        .hidden()
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("Cerca", text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 16))
+                .focused($focused)
+                .onKeyPress(.escape) {
+                    guard !text.isEmpty else { return .ignored }
+                    text = ""
+                    return .handled
                 }
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancella la ricerca")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .modifier(SearchCapsule())
+        .contentShape(Capsule())
+        .onTapGesture { focused = true }
+        .background {
+            Button("Cerca") { focused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+        }
+    }
+}
+
+private struct SearchCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Capsule())
         } else {
             content
+                .background(Capsule().fill(.quaternary))
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
         }
     }
 }
