@@ -69,25 +69,13 @@ struct MessageBubble: View {
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
             if message.fromMe { hoverActions }
-            // The reactions hang under the bubble's left corner, 4 pt over
-            // its edge, away from the time and ticks at the bottom right.
-            VStack(alignment: .leading, spacing: -4) {
-                bubble.background(PopoverAnchor(box: bubbleAnchor))
-                if !message.reactions.isEmpty {
-                    ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
-                        .padding(.horizontal, 10)
-                        .background(PopoverAnchor(box: reactionsAnchor))
-                        .contentShape(Capsule())
-                        .onTapGesture { showWhoReacted() }
-                }
-            }
+            bubble.background(PopoverAnchor(box: bubbleAnchor))
             if !message.fromMe { hoverActions }
         }
         // Bubbles hug their text, up to about 70% of the conversation width.
         .modifier(BubbleWidth(fromMe: message.fromMe))
         .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
         .padding(.top, showSender ? 6 : 0)
-        .padding(.bottom, message.reactions.isEmpty ? 0 : 4)
         .onHover { inside in
             if inside { NotificationCenter.default.post(name: .bubbleHover, object: message.id) }
             withAnimation(.easeOut(duration: 0.12)) { hovering = inside }
@@ -243,9 +231,21 @@ struct MessageBubble: View {
             } else if isVoice {
                 // The time on the duration's line, bottom right.
                 content.overlay(alignment: .bottomTrailing) { meta }
+            } else if hasReactions {
+                content
+                // Telegram's way: the chips under the content from the left,
+                // the time on their line at the right.
+                HStack(alignment: .bottom, spacing: 8) {
+                    chips
+                    Spacer(minLength: 0)
+                    meta
+                }
             } else {
                 content
                 meta.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            if hasReactions && (inlineMeta || isVoice) {
+                chips
             }
         }
         .padding(.horizontal, isVoice ? 8 : 12)
@@ -545,6 +545,15 @@ struct JumpAction: Equatable {
 
 extension MessageBubble {
     /// An AppKit popover, so a row redrawn by the table does not close it.
+    private var hasReactions: Bool { !message.reactions.isEmpty && !message.deleted }
+
+    private var chips: some View {
+        ReactionChipsRow(message: message, width: 220, model: model) { view, rect in
+            WhoReacted.show(message, model: model, from: view, rect: rect)
+        }
+        .fixedSize()
+    }
+
     func showWhoReacted() {
         // At the mouse, in the window: the SwiftUI anchor can sit in a
         // hosting view whose frame is not where the bubble is drawn.

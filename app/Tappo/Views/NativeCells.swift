@@ -220,7 +220,9 @@ enum NativeBubble {
         var quoteText: NSRect?
         var body = NSRect.zero
         var meta = NSRect.zero
+        /// The row of reaction chips inside the bubble, under the text.
         var reactions: NSRect?
+        var chips: [ReactionChips.Chip] = []
         var actions = NSRect.zero
         /// The time did not fit after the last line: it sits under the
         /// text, and the text is drawn without the space kept for it.
@@ -272,6 +274,13 @@ enum NativeBubble {
             } ?? 0
             ideal = max(ideal, max(line, author) + 21 + 4, 160)
         }
+        let groups = ReactionChips.groups(m.reactions)
+        let hasReactions = !groups.isEmpty && !m.deleted
+        let metaWidth = self.size(meta(m), width: .greatestFiniteMagnitude, lines: 1).width + 4
+        if hasReactions {
+            // Room for the chips and, after them, the time on the same line.
+            ideal = max(ideal, ReactionChips.oneLineWidth(groups) + 8 + metaWidth)
+        }
         let inner = ceil(min(ideal, limit))
         // With the 5 pt tail below the run before and the 3 pt row gap:
         // 9 pt between runs, Messages' 8–9.
@@ -309,14 +318,17 @@ enum NativeBubble {
         let plain = formatted(m.text ?? "", size: fontSize)
         let withMeta = self.size(body, width: inner).height
         let alone = self.size(plain, width: inner)
-        l.metaOwnLine = withMeta > alone.height
+        // With reactions the time goes on their line: the text has no room
+        // kept for it.
+        l.metaOwnLine = hasReactions || withMeta > alone.height
         var bodyHeight = withMeta
         var finalInner = inner
         if l.metaOwnLine {
             bodyHeight = alone.height
             // Hug the text: the bubble needs no more than its widest line.
             let needed = max(alone.width, metaSize.width, senderSize.width, forwardedSize.width,
-                             m.replyPreview == nil ? 0 : inner)
+                             m.replyPreview == nil ? 0 : inner,
+                             hasReactions ? ReactionChips.oneLineWidth(groups) + 8 + metaWidth : 0)
             finalInner = min(inner, ceil(needed))
         }
         if finalInner < inner {
@@ -331,8 +343,22 @@ enum NativeBubble {
         // The field draws its text 2 pt in: 10 here is Messages' 12 on screen.
         l.body = NSRect(x: 9, y: y, width: finalInner + 4, height: bodyHeight)
         y += bodyHeight
-        // One line: 26 pt like Messages (owner's screenshot, 2x).
-        y += l.metaOwnLine ? metaSize.height + 4 : 6
+        var chipsBox = NSRect.zero
+        var metaOnChips = false
+        if hasReactions {
+            // Telegram's way: the chips on a line of their own under the
+            // text, from the left; the time on their last line, at the right
+            // when it fits, else under them.
+            y += 5
+            let (chips, size, lastRowEnd) = ReactionChips.layout(groups, width: finalInner)
+            l.chips = chips
+            chipsBox = NSRect(x: 12, y: y, width: size.width, height: size.height)
+            metaOnChips = lastRowEnd + 8 + metaWidth <= finalInner
+            y += size.height + (metaOnChips ? 6 : 2 + metaSize.height + 4)
+        } else {
+            // One line: 26 pt like Messages (owner's screenshot, 2x).
+            y += l.metaOwnLine ? metaSize.height + 4 : 6
+        }
         let outer = finalInner + 24
         let x = m.fromMe ? width - 16 - outer : 16
         l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
@@ -347,18 +373,15 @@ enum NativeBubble {
         // end 12 pt from the edge like the text, never clipped.
         l.meta = NSRect(x: l.bubble.maxX - 8 - (metaSize.width + 4), y: metaY,
                         width: metaSize.width + 4, height: metaSize.height)
-        l.height = l.bubble.maxY
-        if !m.reactions.isEmpty {
-            let s = self.size(reactionsText(m.reactions), width: .greatestFiniteMagnitude, lines: 1)
-            // Even padding around the emoji. Under the bubble, only 4 pt
-            // over its edge, and on the left: the time and ticks sit at
-            // the bottom right and stay visible. The room below is kept so
-            // it doesn't touch the next message.
-            let w = s.width + 12, h = s.height + 6
-            l.reactions = NSRect(x: l.bubble.minX + 10, y: l.bubble.maxY - 4, width: w, height: h)
-            l.height = l.bubble.maxY - 4 + h + 3
+        if hasReactions {
+            l.reactions = chipsBox.offsetBy(dx: x, dy: 0)
+            // On the chips' last line, centred on it; else just under them.
+            let lastRow = l.chips.last.map { $0.frame.midY } ?? 0
+            let my = metaOnChips ? chipsBox.minY + lastRow - metaSize.height / 2 + 1 : chipsBox.maxY + 2
+            l.meta = NSRect(x: l.meta.minX, y: my, width: l.meta.width, height: l.meta.height)
         }
-        let groupMid = (l.bubble.minY + (l.reactions?.maxY ?? l.bubble.maxY)) / 2
+        l.height = l.bubble.maxY
+        let groupMid = (l.bubble.minY + l.bubble.maxY) / 2
         let ax = m.fromMe ? l.bubble.minX - 6 - hoverWidth : l.bubble.maxX + 6
         l.actions = NSRect(x: ax, y: groupMid - 13, width: hoverWidth, height: 26)
         return l
@@ -390,7 +413,7 @@ final class NativeTextCell: NSTableCellView {
     private let quote = QuoteBox()
     private let body = BodyField(wrappingLabelWithString: "")
     private let meta = NativeTextCell.label()
-    private let reactions = ReactionsPill()
+    private let reactions = ReactionChipsView()
     private var actions: NSHostingView<HoverActionsView>?
     private var pickerOpen = false
     private var tracking: NSTrackingArea?
@@ -408,7 +431,7 @@ final class NativeTextCell: NSTableCellView {
             guard let self, let id = self.message?.replyToId else { return }
             self.context?.onJump(id)
         }
-        reactions.onClick = { [weak self] in self?.showWhoReacted() }
+        reactions.onClick = { [weak self] in self?.showWhoReacted($0) }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -470,7 +493,7 @@ final class NativeTextCell: NSTableCellView {
         reactions.isHidden = l.reactions == nil
         if let r = l.reactions {
             reactions.frame = r
-            reactions.configure(NativeBubble.reactionsText(m.reactions), mine: m.myReaction != nil)
+            reactions.configure(l.chips, message: m, model: context?.model)
         }
         actions?.frame = l.actions
     }
@@ -530,9 +553,9 @@ final class NativeTextCell: NSTableCellView {
         pickerOpen = false
     }
 
-    private func showWhoReacted() {
+    private func showWhoReacted(_ rect: NSRect? = nil) {
         guard let m = message, let c = context else { return }
-        WhoReacted.show(m, model: c.model, from: reactions, rect: reactions.bounds)
+        WhoReacted.show(m, model: c.model, from: reactions, rect: rect ?? reactions.bounds)
     }
 
     // MARK: Context menu
@@ -921,4 +944,188 @@ extension Notification.Name {
     /// A bubble is now under the mouse (object: its message id), or the
     /// list scrolled (nil): any other bubble drops its buttons.
     static let bubbleHover = Notification.Name("TappoBubbleHover")
+}
+
+// MARK: Reactions, Telegram's way
+
+/// Reactions as chips inside the bubble: each emoji with the small round
+/// photos of who chose it (up to three, overlapped; past that a number).
+enum ReactionChips {
+    struct Group: Equatable { let emoji: String; let count: Int }
+    struct Chip: Equatable { let emoji: String; let count: Int; let frame: NSRect }
+
+    static let height: CGFloat = 24
+    static let avatar: CGFloat = 18
+    static let maxFaces = 3
+    static let spacing: CGFloat = 4
+
+    /// Each emoji once, in the order first seen, with how many chose it.
+    static func groups(_ reactions: String) -> [Group] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for ch in reactions {
+            let e = String(ch)
+            if counts[e] == nil { order.append(e) }
+            counts[e, default: 0] += 1
+        }
+        return order.map { Group(emoji: $0, count: counts[$0]!) }
+    }
+
+    static let emojiFont = NSFont.systemFont(ofSize: 14)
+    static let countFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+
+    static func width(_ g: Group) -> CGFloat {
+        let emoji = ceil((g.emoji as NSString).size(withAttributes: [.font: emojiFont]).width)
+        let tail: CGFloat
+        if g.count <= maxFaces {
+            tail = avatar + CGFloat(g.count - 1) * (avatar * 0.55)
+        } else {
+            tail = ceil(("\(g.count)" as NSString).size(withAttributes: [.font: countFont]).width)
+        }
+        return 8 + emoji + 4 + tail + 4
+    }
+
+    static func oneLineWidth(_ groups: [Group]) -> CGFloat {
+        groups.map(width).reduce(0, +) + spacing * CGFloat(max(groups.count - 1, 0))
+    }
+
+    /// Chips from the left, wrapping at `width`; the size they take and
+    /// where the last line ends.
+    static func layout(_ groups: [Group], width: CGFloat) -> ([Chip], NSSize, CGFloat) {
+        var chips: [Chip] = []
+        var x: CGFloat = 0, y: CGFloat = 0, widest: CGFloat = 0
+        for g in groups {
+            let w = self.width(g)
+            if x > 0 && x + w > width {
+                x = 0
+                y += height + spacing
+            }
+            chips.append(Chip(emoji: g.emoji, count: g.count, frame: NSRect(x: x, y: y, width: w, height: height)))
+            x += w + spacing
+            widest = max(widest, x - spacing)
+        }
+        return (chips, NSSize(width: widest, height: y + height), x - spacing)
+    }
+
+    /// A step lighter than the bubble in dark mode, darker in light; yours
+    /// stronger, as Telegram marks the one you chose.
+    static func fill(mine: Bool) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return dark ? NSColor(white: 1, alpha: mine ? 0.26 : 0.12)
+                        : NSColor(white: 0, alpha: mine ? 0.16 : 0.07)
+        }
+    }
+}
+
+/// Draws the chips of one message; a click on one tells who reacted.
+final class ReactionChipsView: NSView {
+    var onClick: (NSRect) -> Void = { _ in }
+    private var chips: [ReactionChips.Chip] = []
+    private var mine: String?
+    private var faces: [AvatarView] = []
+    private var counts: [NSTextField] = []
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        toolTip = "Chi ha reagito"
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ chips: [ReactionChips.Chip], message: ChatMessage, model: AppModel?) {
+        self.chips = chips
+        mine = message.myReaction
+        setAccessibilityLabel("Reazioni: " + chips.map { "\($0.emoji) \($0.count)" }.joined(separator: ", "))
+        faces.forEach { $0.removeFromSuperview() }
+        counts.forEach { $0.removeFromSuperview() }
+        faces = []
+        counts = []
+        // Who chose what: a quick local read, only for chips that show faces.
+        var people: [ReactionInfo] = []
+        if chips.contains(where: { $0.count <= ReactionChips.maxFaces }) {
+            people = (try? model?.core?.reactions(chatId: message.chatId, messageId: message.id)) ?? []
+        }
+        let online = model?.connection == .connected
+        for chip in chips {
+            let emojiW = ceil((chip.emoji as NSString).size(withAttributes: [.font: ReactionChips.emojiFont]).width)
+            var x = chip.frame.minX + 8 + emojiW + 4
+            let a = ReactionChips.avatar
+            if chip.count <= ReactionChips.maxFaces {
+                let who = people.filter { $0.emoji == chip.emoji }.prefix(ReactionChips.maxFaces)
+                for person in who {
+                    let face = AvatarView(frame: NSRect(x: x, y: chip.frame.midY - a / 2, width: a, height: a))
+                    let id = person.fromMe ? "me" : person.senderId
+                    face.configure(title: person.fromMe ? "Tu" : (person.name ?? ""), id: id, isGroup: false)
+                    if !person.fromMe { face.load(id, core: model?.core, online: online) }
+                    face.layer?.borderWidth = 1.5
+                    face.layer?.borderColor = NSColor.black.withAlphaComponent(0.25).cgColor
+                    addSubview(face)
+                    faces.append(face)
+                    x += a * 0.55
+                }
+            } else {
+                let label = NSTextField(labelWithString: "\(chip.count)")
+                label.font = ReactionChips.countFont
+                label.textColor = .labelColor
+                label.sizeToFit()
+                label.frame.origin = NSPoint(x: x - 2, y: chip.frame.midY - label.frame.height / 2)
+                addSubview(label)
+                counts.append(label)
+            }
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        for chip in chips {
+            let path = NSBezierPath(roundedRect: chip.frame, xRadius: chip.frame.height / 2, yRadius: chip.frame.height / 2)
+            ReactionChips.fill(mine: chip.emoji == mine).setFill()
+            path.fill()
+            let s = chip.emoji as NSString
+            let size = s.size(withAttributes: [.font: ReactionChips.emojiFont])
+            s.draw(at: NSPoint(x: chip.frame.minX + 8, y: chip.frame.midY - size.height / 2),
+                   withAttributes: [.font: ReactionChips.emojiFont])
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // The faces and numbers are part of the chip.
+        let p = convert(point, from: superview)
+        return chips.contains { $0.frame.contains(p) } ? self : nil
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        onClick(chips.first { $0.frame.contains(p) }?.frame ?? bounds)
+    }
+    override func accessibilityPerformPress() -> Bool { onClick(bounds); return true }
+}
+
+/// The same chips for the SwiftUI bubbles (photos, videos, voice, albums).
+struct ReactionChipsRow: NSViewRepresentable {
+    let message: ChatMessage
+    let width: CGFloat
+    let model: AppModel
+    let onClick: (NSView, NSRect) -> Void
+
+    static func size(_ reactions: String, width: CGFloat) -> NSSize {
+        ReactionChips.layout(ReactionChips.groups(reactions), width: width).1
+    }
+
+    func makeNSView(context: Context) -> ReactionChipsView { ReactionChipsView() }
+
+    func updateNSView(_ view: ReactionChipsView, context: Context) {
+        let chips = ReactionChips.layout(ReactionChips.groups(message.reactions), width: width).0
+        view.configure(chips, message: message, model: model)
+        view.onClick = { [weak view] rect in if let view { onClick(view, rect) } }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ReactionChipsView, context: Context) -> CGSize? {
+        Self.size(message.reactions, width: width)
+    }
 }
