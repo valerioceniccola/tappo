@@ -405,8 +405,8 @@ final class ChatCell: NSTableCellView {
         let photoChanged = self.chat?.id != chat.id
         self.chat = chat
         self.activity = activity
-        if photoChanged { avatar.configure(title: chat.title, id: chat.id, isGroup: chat.isGroup) }
-        avatar.load(chat.id, core: model.core, online: online)
+        if photoChanged { avatar.configure(title: chat.title, id: chat.photoId, isGroup: chat.isGroup) }
+        avatar.load(chat.photoId, core: model.core, online: online)
         apply(chat)
         needsLayout = true
     }
@@ -595,8 +595,8 @@ struct ChatAvatar: NSViewRepresentable {
     func makeNSView(context: Context) -> AvatarView { AvatarView() }
 
     func updateNSView(_ view: AvatarView, context: Context) {
-        view.configure(title: chat.title, id: chat.id, isGroup: chat.isGroup)
-        view.load(chat.id, core: model.core, online: model.connection == .connected)
+        view.configure(title: chat.title, id: chat.photoId, isGroup: chat.isGroup)
+        view.load(chat.photoId, core: model.core, online: model.connection == .connected)
     }
 }
 
@@ -667,4 +667,10 @@ private final class HitsHeader: NSTableCellView {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+}
+
+extension ChatSummary {
+    /// Whose photo the chat shows: the community's for its announcements,
+    /// as in WhatsApp; its own otherwise.
+    var photoId: String { isAnnouncement ? (communityId ?? id) : id }
 }
