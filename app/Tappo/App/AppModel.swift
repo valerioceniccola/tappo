@@ -98,6 +98,16 @@ final class AppModel {
         }
     }
 
+    /// Reacts with `emoji`; choosing the reaction already there removes it.
+    func react(to message: ChatMessage, with emoji: String) {
+        let value = message.myReaction == emoji ? "" : emoji
+        do {
+            try core?.sendReaction(chatId: message.chatId, messageId: message.id, emoji: value)
+        } catch {
+            NSSound.beep()
+        }
+    }
+
     func markRead(_ chatId: String) {
         guard NSApp?.isActive ?? true else { return }
         if chats.first(where: { $0.id == chatId })?.unreadCount ?? 0 > 0 {

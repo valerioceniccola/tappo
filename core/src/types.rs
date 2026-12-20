@@ -40,6 +40,8 @@ pub struct ChatMessage {
     pub reply_from_me: bool,
     pub reply_sender_id: Option<String>,
     pub reply_sender_name: Option<String>,
+    /// The reaction we put on this message, if any.
+    pub my_reaction: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]

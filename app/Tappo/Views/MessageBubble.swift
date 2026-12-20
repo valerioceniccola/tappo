@@ -8,17 +8,26 @@ struct MessageBubble: View {
 
     @AppStorage(Prefs.textSize) private var textSize = 13.0
 
+    @Environment(AppModel.self) private var model
+    @State private var hovering = false
+    @State private var pickerShown = false
+
+    static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+
     var body: some View {
-        VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -4) {
-            bubble
-            if !message.reactions.isEmpty {
-                Text(message.reactions)
-                    .font(.caption)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Palette.incoming).shadow(radius: 1))
-                    .padding(.horizontal, 8)
+        HStack(alignment: .center, spacing: 6) {
+            if message.fromMe { reactButton }
+            VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -6) {
+                bubble
+                if !message.reactions.isEmpty {
+                    ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
+                        .padding(.horizontal, 10)
+                        .onTapGesture {
+                            if let mine = message.myReaction { model.react(to: message, with: mine) }
+                        }
+                }
             }
+            if !message.fromMe { reactButton }
         }
         // Bubbles hug their text, up to about 70% of the conversation width.
         .containerRelativeFrame(.horizontal, alignment: message.fromMe ? .trailing : .leading) { width, _ in
@@ -26,8 +35,17 @@ struct MessageBubble: View {
         }
         .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
         .padding(.top, showSender ? 6 : 0)
+        .padding(.bottom, message.reactions.isEmpty ? 0 : 4)
+        .onHover { hovering = $0 }
         .contextMenu {
             if !message.deleted {
+                Menu("Reagisci") {
+                    ForEach(Self.quickReactions, id: \.self) { emoji in
+                        Button(message.myReaction == emoji ? "\(emoji) ✓" : emoji) {
+                            model.react(to: message, with: emoji)
+                        }
+                    }
+                }
                 Button("Rispondi", action: onReply)
                 if let text = message.text {
                     Button("Copia") {
@@ -35,6 +53,41 @@ struct MessageBubble: View {
                         NSPasteboard.general.setString(text, forType: .string)
                     }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var reactButton: some View {
+        if !message.deleted {
+            Button {
+                pickerShown = true
+            } label: {
+                Image(systemName: "face.smiling")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .padding(5)
+                    .background(Circle().fill(Palette.incoming))
+            }
+            .buttonStyle(.plain)
+            .opacity(hovering || pickerShown ? 1 : 0)
+            .accessibilityLabel("Reagisci")
+            .popover(isPresented: $pickerShown, arrowEdge: .top) {
+                HStack(spacing: 4) {
+                    ForEach(Self.quickReactions, id: \.self) { emoji in
+                        Button {
+                            model.react(to: message, with: emoji)
+                            pickerShown = false
+                        } label: {
+                            Text(emoji)
+                                .font(.system(size: 22))
+                                .padding(4)
+                                .background(Circle().fill(message.myReaction == emoji ? Color.secondary.opacity(0.3) : .clear))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
             }
         }
     }
@@ -242,5 +295,43 @@ private struct BubbleStack: Layout {
             .filter { $0.isFinite }
             .max() ?? 0
         return min(ideal, limit)
+    }
+}
+
+/// Reactions under a bubble, grouped: "👍 2 ❤️". Ours is highlighted.
+private struct ReactionsCapsule: View {
+    let reactions: String
+    let mine: String?
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(groups, id: \.emoji) { group in
+                Text(group.emoji).font(.system(size: 12))
+            }
+            if total > 1 {
+                Text("\(total)").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            Capsule()
+                .fill(Palette.incoming)
+                .overlay(Capsule().strokeBorder(mine != nil ? Palette.accent.opacity(0.7) : .black.opacity(0.25), lineWidth: 1))
+        )
+        .help(mine != nil ? "Clicca per togliere la tua reazione" : "")
+    }
+
+    private var total: Int { reactions.count }
+
+    private var groups: [(emoji: String, count: Int)] {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for ch in reactions {
+            let e = String(ch)
+            if counts[e] == nil { order.append(e) }
+            counts[e, default: 0] += 1
+        }
+        return order.map { ($0, counts[$0]!) }
     }
 }

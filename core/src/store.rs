@@ -146,7 +146,10 @@ impl Store {
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         // Names are looked up across the LID ↔ phone-number aliases of a person.
-        conn.execute_batch("CREATE INDEX IF NOT EXISTS aliases_by_canonical ON aliases (canonical);")?;
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS aliases_by_canonical ON aliases (canonical);
+             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )?;
         Ok(Self { conn })
     }
 
@@ -352,6 +355,27 @@ impl Store {
         Ok(())
     }
 
+    /// Our own address, so our reaction can be told apart from others'.
+    pub fn set_own_jid(&self, jid: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('own_jid', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [jid],
+        )?;
+        Ok(())
+    }
+
+    /// Whether a message is ours and who sent it, for building its key.
+    pub fn message_origin(&self, chat_id: &str, id: &str) -> rusqlite::Result<Option<(bool, String)>> {
+        self.conn
+            .query_row(
+                "SELECT from_me, sender_id FROM messages WHERE chat_id = ?1 AND id = ?2",
+                params![chat_id, id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+    }
+
     pub fn mark_read(&self, chat_id: &str) -> rusqlite::Result<()> {
         self.conn
             .execute("UPDATE chats SET unread = 0 WHERE id = ?1", [chat_id])?;
@@ -472,7 +496,10 @@ impl Store {
                     (SELECT group_concat(emoji, '') FROM reactions r
                       WHERE r.chat_id = m.chat_id AND r.message_id = m.id),
                     q.from_me, q.sender_id,
-                    COALESCE({}, NULLIF(q.sender_name, ''))
+                    COALESCE({}, NULLIF(q.sender_name, '')),
+                    (SELECT r.emoji FROM reactions r
+                      WHERE r.chat_id = m.chat_id AND r.message_id = m.id
+                        AND r.sender_id = (SELECT value FROM meta WHERE key = 'own_jid'))
              FROM messages m
              LEFT JOIN messages q ON q.chat_id = m.chat_id AND q.id = m.reply_to_id
              WHERE m.chat_id = ?1 AND m.ts < ?2
@@ -502,6 +529,7 @@ impl Store {
                     reply_from_me: r.get::<_, Option<bool>>(13)?.unwrap_or(false),
                     reply_sender_id: r.get(14)?,
                     reply_sender_name: r.get(15)?,
+                    my_reaction: r.get(16)?,
                 })
             },
         )?;
@@ -664,6 +692,15 @@ mod tests {
 
         s.set_reaction("1@s.whatsapp.net", "ABC", "2@s.whatsapp.net", "👍").unwrap();
         assert_eq!(s.messages("1@s.whatsapp.net", None, 10).unwrap()[0].reactions, "👍");
+        assert_eq!(s.messages("1@s.whatsapp.net", None, 10).unwrap()[0].my_reaction, None);
+        s.set_own_jid("9@s.whatsapp.net").unwrap();
+        s.set_reaction("1@s.whatsapp.net", "ABC", "9@s.whatsapp.net", "❤️").unwrap();
+        let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
+        assert_eq!(m.my_reaction.as_deref(), Some("❤️"));
+        assert_eq!(m.reactions.chars().count(), 3);
+        assert_eq!(s.message_origin("1@s.whatsapp.net", "ABC").unwrap(), Some((true, "me@s.whatsapp.net".to_string())));
+        s.set_reaction("1@s.whatsapp.net", "ABC", "9@s.whatsapp.net", "").unwrap();
+        assert_eq!(s.messages("1@s.whatsapp.net", None, 10).unwrap()[0].my_reaction, None);
         s.delete_message("1@s.whatsapp.net", "ABC").unwrap();
         let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
         assert!(m.deleted && m.text.is_none() && m.reactions.is_empty());

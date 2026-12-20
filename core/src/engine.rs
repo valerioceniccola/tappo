@@ -198,6 +198,39 @@ impl TappoCore {
         Ok(())
     }
 
+    /// Reacts to a message; an empty `emoji` removes our reaction. Shown at
+    /// once, then sent.
+    pub fn send_reaction(&self, chat_id: String, message_id: String, emoji: String) -> Result<(), CoreError> {
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        let own = client.pn().map(|j| j.to_non_ad_string()).ok_or(CoreError::NotConnected)?;
+        let (from_me, sender) = {
+            let store = self.inner.store.lock().unwrap();
+            let origin = store.message_origin(&chat_id, &message_id)?;
+            let Some(origin) = origin else { return Ok(()) };
+            store.set_own_jid(&own)?;
+            store.set_reaction(&chat_id, &message_id, &own, &emoji)?;
+            origin
+        };
+        self.inner.notify_chat(&chat_id);
+
+        let mut key = wa::MessageKey::default();
+        key.remote_jid = Some(chat_id.clone());
+        key.from_me = Some(from_me);
+        key.id = Some(message_id);
+        if jid.is_group() && !from_me {
+            key.participant = Some(sender);
+        }
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+        let message = whatsapp_rust::wacore::proto_helpers::build_reaction_message(key, emoji, ts);
+        self.rt.spawn(async move {
+            if let Err(e) = client.send_message(jid, message).await {
+                log(&format!("reaction failed: {e}"));
+            }
+        });
+        Ok(())
+    }
+
     /// Clears the unread badge and sends read receipts (as your privacy
     /// settings allow).
     pub fn mark_chat_read(&self, chat_id: String) {
@@ -284,6 +317,9 @@ impl Inner {
             }
             Event::PairSuccess(_) => self.listener.on_connection_state(ConnectionState::Connecting),
             Event::Connected(_) => {
+                if let Some(own) = client.pn() {
+                    let _ = self.store.lock().unwrap().set_own_jid(&own.to_non_ad_string());
+                }
                 self.listener.on_connection_state(ConnectionState::Connected);
                 self.load_group_names(&client).await;
             }
@@ -634,6 +670,7 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
         reply_from_me: false,
         reply_sender_id: None,
         reply_sender_name: None,
+        my_reaction: None,
     }
 }
 
