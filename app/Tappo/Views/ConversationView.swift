@@ -239,6 +239,7 @@ struct ComposerView: View {
     @Binding var draft: String
     var focused: FocusState<Bool>.Binding
     let onSend: () -> Void
+    @State private var emojiShown = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -267,6 +268,18 @@ struct ComposerView: View {
                 .padding(.top, 8)
             }
             HStack(alignment: .bottom, spacing: 10) {
+                Button { emojiShown = true } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.secondary)
+                        .frame(height: 34)
+                }
+                .buttonStyle(.plain)
+                .help("Emoji")
+                .accessibilityLabel("Emoji")
+                .popover(isPresented: $emojiShown, arrowEdge: .top) {
+                    EmojiPicker { emoji in draft.append(emoji) }
+                }
                 TextField("Scrivi un messaggio", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)

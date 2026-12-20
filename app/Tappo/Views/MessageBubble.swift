@@ -13,6 +13,8 @@ struct MessageBubble: View {
     @Environment(AppModel.self) private var model
     @State private var hovering = false
     @State private var pickerShown = false
+    @State private var fullPicker = false
+    @State private var whoReacted = false
 
     static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
@@ -24,8 +26,9 @@ struct MessageBubble: View {
                 if !message.reactions.isEmpty {
                     ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
                         .padding(.horizontal, 10)
-                        .onTapGesture {
-                            if let mine = message.myReaction { model.react(to: message, with: mine) }
+                        .onTapGesture { whoReacted = true }
+                        .popover(isPresented: $whoReacted, arrowEdge: .bottom) {
+                            ReactionsDetail(message: message)
                         }
                 }
             }
@@ -106,22 +109,39 @@ struct MessageBubble: View {
             .help("Reagisci")
             .accessibilityLabel("Reagisci")
             .popover(isPresented: $pickerShown, arrowEdge: .top) {
-                HStack(spacing: 4) {
-                    ForEach(Self.quickReactions, id: \.self) { emoji in
-                        Button {
-                            model.react(to: message, with: emoji)
-                            pickerShown = false
-                        } label: {
-                            Text(emoji)
-                                .font(.system(size: 22))
-                                .padding(4)
-                                .background(Circle().fill(message.myReaction == emoji ? Color.secondary.opacity(0.3) : .clear))
+                if fullPicker {
+                    EmojiPicker { emoji in
+                        model.react(to: message, with: emoji)
+                        pickerShown = false
+                    }
+                } else {
+                    HStack(spacing: 4) {
+                        ForEach(Self.quickReactions, id: \.self) { emoji in
+                            Button {
+                                model.react(to: message, with: emoji)
+                                pickerShown = false
+                            } label: {
+                                Text(emoji)
+                                    .font(.system(size: 22))
+                                    .padding(4)
+                                    .background(Circle().fill(message.myReaction == emoji ? Color.secondary.opacity(0.3) : .clear))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button { fullPicker = true } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(Color.secondary.opacity(0.18)))
                         }
                         .buttonStyle(.plain)
+                        .help("Altre emoji")
                     }
+                    .padding(8)
                 }
-                .padding(8)
             }
+            .onChange(of: pickerShown) { if !pickerShown { fullPicker = false } }
     }
 
     private var bubble: some View {
@@ -427,7 +447,7 @@ private struct ReactionsCapsule: View {
                 .fill(Palette.incoming)
                 .overlay(Capsule().strokeBorder(mine != nil ? Palette.accent.opacity(0.7) : .black.opacity(0.25), lineWidth: 1))
         )
-        .help(mine != nil ? "Clicca per togliere la tua reazione" : "")
+        .help("Chi ha reagito")
     }
 
     private var total: Int { reactions.count }

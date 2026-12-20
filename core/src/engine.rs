@@ -353,6 +353,11 @@ impl TappoCore {
         Ok(())
     }
 
+    /// Who reacted to a message, with names, ours first.
+    pub fn reactions(&self, chat_id: String, message_id: String) -> Result<Vec<ReactionInfo>, CoreError> {
+        Ok(self.inner.store.lock().unwrap().reactions(&chat_id, &message_id)?)
+    }
+
     /// Forwards a stored message to other chats, marked "forwarded". Media is
     /// relayed from WhatsApp's servers, not uploaded again. Each copy shows
     /// up at once as pending.

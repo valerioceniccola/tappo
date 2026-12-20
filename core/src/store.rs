@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::types::{ChatMessage, ChatSummary, MessageKind, MessageStatus};
+use crate::types::{ReactionInfo, ChatMessage, ChatSummary, MessageKind, MessageStatus};
 
 const SCHEMA_VERSION: i64 = 1;
 
@@ -374,6 +374,22 @@ impl Store {
         )?;
         self.refresh_preview(chat_id)?;
         Ok(n > 0)
+    }
+
+    /// Who reacted to a message, ours first.
+    pub fn reactions(&self, chat_id: &str, message_id: &str) -> rusqlite::Result<Vec<ReactionInfo>> {
+        let sql = format!(
+            "SELECT r.sender_id, {}, r.emoji,
+                    r.sender_id = COALESCE((SELECT value FROM meta WHERE key = 'own_jid'), '')
+             FROM reactions r WHERE r.chat_id = ?1 AND r.message_id = ?2
+             ORDER BY 4 DESC, 2",
+            name_sql("r.sender_id")
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params![chat_id, message_id], |r| {
+            Ok(ReactionInfo { sender_id: r.get(0)?, name: r.get(1)?, emoji: r.get(2)?, from_me: r.get(3)? })
+        })?;
+        rows.collect()
     }
 
     pub fn set_reaction(&self, chat_id: &str, message_id: &str, sender_id: &str, emoji: &str) -> rusqlite::Result<()> {
@@ -767,6 +783,10 @@ mod tests {
         let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
         assert_eq!(m.my_reaction.as_deref(), Some("❤️"));
         assert_eq!(m.reactions.chars().count(), 3);
+        let who = s.reactions("1@s.whatsapp.net", "ABC").unwrap();
+        assert_eq!(who.len(), 2);
+        assert!(who[0].from_me && who[0].emoji == "❤️");
+        assert_eq!((who[1].sender_id.as_str(), who[1].from_me), ("2@s.whatsapp.net", false));
         assert_eq!(s.message_origin("1@s.whatsapp.net", "ABC").unwrap(), Some((true, "me@s.whatsapp.net".to_string())));
         s.set_reaction("1@s.whatsapp.net", "ABC", "9@s.whatsapp.net", "").unwrap();
         assert_eq!(s.messages("1@s.whatsapp.net", None, 10).unwrap()[0].my_reaction, None);

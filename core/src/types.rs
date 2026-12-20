@@ -204,3 +204,12 @@ pub enum ChatAction {
     /// Removes the messages, keeps the chat.
     Clear,
 }
+
+/// One person's reaction to a message.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ReactionInfo {
+    pub sender_id: String,
+    pub name: Option<String>,
+    pub emoji: String,
+    pub from_me: bool,
+}
