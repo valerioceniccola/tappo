@@ -25,6 +25,7 @@ struct ChatListView: View {
                 selectedId: model.selectedChatId,
                 activities: activities,
                 connected: model.connection == .connected,
+                listKey: "\(model.filter.rawValue)|\(model.searchText)",
                 model: model,
                 onConfirm: { confirm = $0 }
             )

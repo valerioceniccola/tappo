@@ -9,6 +9,8 @@ struct ChatTableView: NSViewRepresentable {
     /// "sta scrivendo…" and the like, by chat.
     let activities: [String: String]
     let connected: Bool
+    /// Filter and search: when they change, the list starts from the top.
+    let listKey: String
     let model: AppModel
     let onConfirm: (PendingChatAction) -> Void
 
@@ -55,6 +57,7 @@ struct ChatTableView: NSViewRepresentable {
         private var chats: [ChatSummary] = []
         private var activities: [String: String] = [:]
         private var connected = false
+        private var listKey: String?
         /// Selection set from the model, not by the user: not sent back.
         private var settingSelection = false
 
@@ -79,6 +82,11 @@ struct ChatTableView: NSViewRepresentable {
                 table.reloadData()
             }
             select(view.selectedId)
+            if listKey != view.listKey {
+                let first = listKey == nil
+                listKey = view.listKey
+                if !first { table.scroll(.zero) }
+            }
         }
 
         private func select(_ id: String?) {
