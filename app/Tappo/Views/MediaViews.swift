@@ -662,7 +662,8 @@ struct AudioMessageView: View {
                     ZStack {
                         Circle().fill(Color.white)
                         if fetcher.loading {
-                            ProgressView().controlSize(.small).tint(bubbleColor)
+                            // Light scheme: the dark-mode spinner was white on the white circle.
+                            ProgressView().controlSize(.small).environment(\.colorScheme, .light)
                         } else {
                             Image(systemName: isCurrent && center.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: 14, weight: .bold))
