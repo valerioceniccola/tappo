@@ -22,6 +22,10 @@ struct ConversationView: View {
     @State private var phoneGaveUp = false
 
     @State private var scrollRequest = 0
+    @State private var pinned: [PinnedMessage] = []
+    @State private var pinIndex = 0
+    @State private var reveal: (id: String, count: Int)?
+    @State private var members: String?
 
     /// The view lives on from chat to chat (so does its message table): a
     /// new chat replaces the state instead of rebuilding everything.
@@ -42,6 +46,12 @@ struct ConversationView: View {
     var body: some View {
         let chat = model.selectedChat
         VStack(spacing: 0) {
+            if !pinned.isEmpty {
+                PinnedBar(pinned: pinned, index: pinIndex % pinned.count) { message in
+                    reveal = (message.messageId, (reveal?.count ?? 0) + 1)
+                    pinIndex += 1
+                }
+            }
             ZStack {
             // In the stack rather than as a background, so it stays below the toolbar.
             WallpaperView()
@@ -53,7 +63,9 @@ struct ConversationView: View {
                 onReply: { message in model.replyingTo = message; composerFocused = true },
                 onNearTop: { if hasOlder { loadOlder() } },
                 onBottomChange: { bottom in atBottom = bottom; if bottom { unseen = 0 } },
-                scrollToBottomRequest: scrollRequest
+                scrollToBottomRequest: scrollRequest,
+                pinnedIds: Set(pinned.map(\.messageId)),
+                revealRequest: reveal
             )
             }
             .overlay {
@@ -112,6 +124,7 @@ struct ConversationView: View {
         .toolbarBackground(Palette.incoming, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
         .onAppear {
+            loadExtras()
             if messages.count < 15 { askPhone() }
             composerFocused = true
         }
@@ -125,10 +138,20 @@ struct ConversationView: View {
             phoneGaveUp = false
             draft = ""
             model.replyingTo = nil
+            pinIndex = 0
+            members = nil
+            loadExtras()
             if messages.count < 15 { askPhone() }
             composerFocused = true
         }
-        .onChange(of: model.revision(of: chatId)) { reload() }
+        // Members need the connection, which may come after the chat opens.
+        .onChange(of: model.connection) {
+            if model.connection == .connected && members == nil { loadExtras() }
+        }
+        .onChange(of: model.revision(of: chatId)) {
+            reload()
+            pinned = (try? model.core?.pinnedMessages(chatId: chatId)) ?? []
+        }
         // Like WhatsApp: when a voice note ends, the next one in a row starts.
         .onReceive(AudioCenter.shared.$finishedId) { finished in
             guard let finished, let index = messages.firstIndex(where: { $0.id == finished }),
@@ -138,9 +161,37 @@ struct ConversationView: View {
         .onDisappear { model.replyingTo = nil }
     }
 
+    /// Pinned messages now; group members from the network, then cached.
+    private func loadExtras() {
+        pinned = (try? model.core?.pinnedMessages(chatId: chatId)) ?? []
+        guard chatId.hasSuffix("@g.us") else { return }
+        let id = chatId, core = model.core
+        if let known = Self.memberCache[id] { members = known; return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let names: [String]
+            do { names = try core?.groupMembers(chatId: id) ?? [] } catch {
+                #if DEBUG
+                FileHandle.standardError.write("[members] \(error)\n".data(using: .utf8)!)
+                #endif
+                return
+            }
+            guard !names.isEmpty else { return }
+            let text = names.joined(separator: ", ")
+            #if DEBUG
+            FileHandle.standardError.write("[members] \(names.count) names, \(names.filter { $0.hasPrefix("+") }.count) numbers\n".data(using: .utf8)!)
+            #endif
+            DispatchQueue.main.async {
+                Self.memberCache[id] = text
+                if chatId == id { members = text }
+            }
+        }
+    }
+
+    @MainActor private static var memberCache: [String: String] = [:]
+
     private func subtitle(_ chat: ChatSummary?) -> String {
         guard let chat else { return " " }
-        if chat.isGroup { return "Gruppo" }
+        if chat.isGroup { return members ?? "Gruppo" }
         let parts = chat.id.split(separator: "@")
         if parts.count == 2, parts[1] == "s.whatsapp.net", chat.title != "+\(parts[0])" { return "+\(parts[0])" }
         return " "
@@ -293,5 +344,45 @@ enum FirstPages {
         entries.append((chat, revision, page))
         if entries.count > 5 { entries.removeFirst() }
         return page
+    }
+}
+
+/// The pinned message bar under the header: click to jump to the message;
+/// with several, each click moves to the next, like WhatsApp.
+private struct PinnedBar: View {
+    let pinned: [PinnedMessage]
+    let index: Int
+    let onSelect: (PinnedMessage) -> Void
+
+    var body: some View {
+        let current = pinned[index]
+        Button { onSelect(current) } label: {
+            HStack(spacing: 10) {
+                if pinned.count > 1 {
+                    VStack(spacing: 2) {
+                        ForEach(pinned.indices, id: \.self) { i in
+                            Capsule().fill(i == index ? Palette.accent : Color.secondary.opacity(0.4))
+                                .frame(width: 2)
+                        }
+                    }
+                    .frame(height: 30)
+                }
+                Image(systemName: "pin.fill").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(current.fromMe ? "Tu" : (current.senderName ?? "Messaggio fissato"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.accent)
+                    Text(current.preview).font(.callout).lineLimit(1).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(Palette.incoming)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Messaggio fissato: \(current.preview)")
+        .overlay(alignment: .bottom) { Divider() }
     }
 }

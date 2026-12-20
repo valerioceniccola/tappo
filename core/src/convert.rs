@@ -15,6 +15,8 @@ pub enum Parsed {
     /// "Delete for everyone".
     Revoke { target_id: String },
     Reaction { target_id: String, emoji: String },
+    /// Pinned (for `duration_secs`, 0 = until unpinned) or unpinned.
+    Pin { target_id: String, pin: bool, duration_secs: u32 },
     /// Protocol traffic with nothing to show (key shares, sync notices…).
     Ignore,
 }
@@ -39,6 +41,23 @@ pub fn parse(message: &wa::Message) -> Parsed {
                 Some(edited) => Parsed::Edit { target_id, content: content(edited) },
                 None => Parsed::Ignore,
             },
+            _ => Parsed::Ignore,
+        };
+    }
+    if let Some(p) = base.pin_in_chat_message.as_option() {
+        use wa::message::pin_in_chat_message::Type;
+        let target_id = p.key.as_option().and_then(|k| k.id.clone()).unwrap_or_default();
+        if target_id.is_empty() {
+            return Parsed::Ignore;
+        }
+        let duration_secs = message
+            .message_context_info
+            .as_option()
+            .and_then(|c| c.message_add_on_duration_in_secs)
+            .unwrap_or(7 * 24 * 3600);
+        return match p.r#type {
+            Some(Type::PIN_FOR_ALL) => Parsed::Pin { target_id, pin: true, duration_secs },
+            Some(Type::UNPIN_FOR_ALL) => Parsed::Pin { target_id, pin: false, duration_secs: 0 },
             _ => Parsed::Ignore,
         };
     }

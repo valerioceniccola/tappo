@@ -204,6 +204,14 @@ final class AppModel {
     }
 
     /// Reacts with `emoji`; choosing the reaction already there removes it.
+    func pin(_ message: ChatMessage, _ choice: PinChoice) {
+        do {
+            try core?.pinMessage(chatId: message.chatId, messageId: message.id, choice: choice)
+        } catch {
+            NSSound.beep()
+        }
+    }
+
     func react(to message: ChatMessage, with emoji: String) {
         let value = message.myReaction == emoji ? "" : emoji
         do {

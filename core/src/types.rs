@@ -213,3 +213,21 @@ pub struct ReactionInfo {
     pub emoji: String,
     pub from_me: bool,
 }
+
+/// A message pinned at the top of a chat.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PinnedMessage {
+    pub message_id: String,
+    pub preview: String,
+    pub sender_name: Option<String>,
+    pub from_me: bool,
+}
+
+/// How long to pin a message for.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum PinChoice {
+    Day,
+    Week,
+    Month,
+    Unpin,
+}

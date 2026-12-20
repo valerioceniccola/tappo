@@ -424,6 +424,91 @@ impl TappoCore {
         Ok(())
     }
 
+    /// A group's members, named as in the chat list ("Tu" for us), named
+    /// ones first. Blocks on the network the first time: background thread.
+    pub fn group_members(&self, chat_id: String) -> Result<Vec<String>, CoreError> {
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        let meta = self
+            .rt
+            .block_on(client.groups().fetch_metadata(&jid))
+            .map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+        let own: Vec<String> = [client.pn(), client.lid()]
+            .into_iter()
+            .flatten()
+            .map(|j| j.to_non_ad_string())
+            .collect();
+        let store = self.inner.store.lock().unwrap();
+        let mut me = false;
+        let mut named = Vec::new();
+        let mut numbers = Vec::new();
+        for p in &meta.participants {
+            let ids: Vec<String> = [Some(&p.jid), p.phone_number.as_ref(), p.lid.as_ref()]
+                .into_iter()
+                .flatten()
+                .map(|j| j.to_non_ad_string())
+                .collect();
+            if ids.iter().any(|id| own.contains(id)) {
+                me = true;
+                continue;
+            }
+            if let Some(name) = ids.iter().find_map(|id| store.display_name(&store.canonical(id))) {
+                named.push(name);
+            } else if let Some(pn) = ids.iter().find(|id| id.ends_with("@s.whatsapp.net")) {
+                numbers.push(format!("+{}", pn.split('@').next().unwrap_or_default()));
+            }
+        }
+        named.sort_by_key(|n| n.to_lowercase());
+        if me {
+            named.insert(0, "Tu".to_string());
+        }
+        named.extend(numbers);
+        Ok(named)
+    }
+
+    /// The chat's pinned messages still in force, newest first (at most 3).
+    pub fn pinned_messages(&self, chat_id: String) -> Result<Vec<PinnedMessage>, CoreError> {
+        Ok(self.inner.store.lock().unwrap().pinned(&chat_id, now())?)
+    }
+
+    /// Pins a message for everyone (or unpins it). Shown at once, then sent.
+    pub fn pin_message(&self, chat_id: String, message_id: String, choice: PinChoice) -> Result<(), CoreError> {
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        use whatsapp_rust::PinDuration;
+        let (duration, secs) = match choice {
+            PinChoice::Day => (Some(PinDuration::Hours24), 86_400),
+            PinChoice::Week => (Some(PinDuration::Days7), 604_800),
+            PinChoice::Month => (Some(PinDuration::Days30), 2_592_000),
+            PinChoice::Unpin => (None, 0),
+        };
+        let (from_me, sender) = {
+            let store = self.inner.store.lock().unwrap();
+            let Some(origin) = store.message_origin(&chat_id, &message_id)? else { return Ok(()) };
+            let at = now();
+            store.set_pin(&chat_id, &message_id, duration.is_some(), at, if secs == 0 { 0 } else { at + secs })?;
+            origin
+        };
+        self.inner.notify_chat(&chat_id);
+        let mut key = wa::MessageKey::default();
+        key.remote_jid = Some(chat_id.clone());
+        key.from_me = Some(from_me);
+        key.id = Some(message_id);
+        if jid.is_group() && !from_me {
+            key.participant = Some(sender);
+        }
+        self.rt.spawn(async move {
+            let result = match duration {
+                Some(d) => client.pin_message_raw(jid, key, d).await,
+                None => client.unpin_message_raw(jid, key).await,
+            };
+            if let Err(e) = result {
+                log(&format!("pin failed: {e}"));
+            }
+        });
+        Ok(())
+    }
+
     /// Who reacted to a message, with names, ours first.
     pub fn reactions(&self, chat_id: String, message_id: String) -> Result<Vec<ReactionInfo>, CoreError> {
         Ok(self.inner.store.lock().unwrap().reactions(&chat_id, &message_id)?)
@@ -767,6 +852,11 @@ impl Inner {
             Parsed::Reaction { target_id, emoji } => {
                 let _ = store.set_reaction(&chat_id, &target_id, &sender_id, &emoji);
             }
+            Parsed::Pin { target_id, pin, duration_secs } => {
+                let at = info.timestamp.as_secs();
+                let expires = if duration_secs == 0 { 0 } else { at + duration_secs as i64 };
+                let _ = store.set_pin(&chat_id, &target_id, pin, at, expires);
+            }
             Parsed::Ignore => {}
         }
 
@@ -917,6 +1007,11 @@ impl Inner {
                 }
                 Parsed::Revoke { target_id } => {
                     let _ = store.delete_message(&chat_id, &target_id);
+                }
+                Parsed::Pin { target_id, pin, duration_secs } => {
+                    let at = web.message_timestamp.unwrap_or_default() as i64;
+                    let expires = if duration_secs == 0 { 0 } else { at + duration_secs as i64 };
+                    let _ = store.set_pin(&chat_id, &target_id, pin, at, expires);
                 }
                 Parsed::Reaction { .. } | Parsed::Ignore => {}
             }

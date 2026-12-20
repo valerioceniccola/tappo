@@ -11,6 +11,7 @@ struct MessageBubble: View {
     @AppStorage(Prefs.textSize) private var textSize = 13.0
 
     @Environment(AppModel.self) private var model
+    @Environment(\.pinnedIds) private var pinnedIds
     @State private var hovering = false
     @State private var pickerShown = false
     @State private var fullPicker = false
@@ -51,6 +52,15 @@ struct MessageBubble: View {
                 }
                 Button("Rispondi", action: onReply)
                 Button("Inoltra…") { model.forwarding = message }
+                if pinnedIds.contains(message.id) {
+                    Button("Rimuovi dai fissati") { model.pin(message, .unpin) }
+                } else {
+                    Menu("Fissa") {
+                        Button("24 ore") { model.pin(message, .day) }
+                        Button("7 giorni") { model.pin(message, .week) }
+                        Button("30 giorni") { model.pin(message, .month) }
+                    }
+                }
                 if let text = message.text {
                     Button("Copia") {
                         NSPasteboard.general.clearContents()
@@ -409,6 +419,8 @@ private struct BubbleWidth: ViewModifier {
 
 extension EnvironmentValues {
     @Entry var bubbleMaxWidth: CGFloat? = nil
+    /// Messages pinned in the open chat (for the context menu).
+    @Entry var pinnedIds: Set<String> = []
 }
 
 /// Selectable text costs a text layout manager per message, a good part of

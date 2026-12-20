@@ -19,6 +19,10 @@ struct MessageListView: NSViewRepresentable {
     let onBottomChange: (Bool) -> Void
     /// Incremented by the "go to bottom" button.
     let scrollToBottomRequest: Int
+    var pinnedIds: Set<String> = []
+    /// A message to bring to the middle of the view, with a counter so the
+    /// same one can be asked for again.
+    var revealRequest: (id: String, count: Int)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -83,6 +87,8 @@ struct MessageListView: NSViewRepresentable {
         private var atBottom = true
         private var scrollRequest = 0
         private var askedForOlder = false
+        private var pinnedIds: Set<String> = []
+        private var revealCount = 0
 
         func update(_ view: MessageListView) {
             parent = view
@@ -128,6 +134,24 @@ struct MessageListView: NSViewRepresentable {
                 }
             }
 
+            if pinnedIds != view.pinnedIds {
+                pinnedIds = view.pinnedIds
+                table.reloadData(forRowIndexes: IndexSet(integersIn: 0..<rows.count), columnIndexes: IndexSet(integer: 0))
+            }
+            if let reveal = view.revealRequest, reveal.count != revealCount {
+                revealCount = reveal.count
+                if let row = rows.firstIndex(where: { $0.messageId == reveal.id }), let scroll {
+                    let rect = table.rect(ofRow: row)
+                    let clip = scroll.contentView
+                    clip.scroll(to: NSPoint(x: 0, y: max(rect.midY - clip.bounds.height / 2, -scroll.contentInsets.top)))
+                    scroll.reflectScrolledClipView(clip)
+                    if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) {
+                        cell.wantsLayer = true
+                        cell.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { cell.layer?.backgroundColor = nil }
+                    }
+                }
+            }
             if view.scrollToBottomRequest != scrollRequest {
                 scrollRequest = view.scrollToBottomRequest
                 scrollToBottom()
@@ -233,6 +257,7 @@ struct MessageListView: NSViewRepresentable {
                     MessageBubble(message: message, isGroup: parent.isGroup, showSender: showSender,
                                   onReply: { onReply(message) })
                         .id(message.id)
+                        .environment(\.pinnedIds, pinnedIds)
                         .environment(\.bubbleMaxWidth, max((width - 32) * 0.7, 120))
                         .padding(.horizontal, 16)
                         .frame(width: width)

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::types::{ReactionInfo, ChatMessage, ChatSummary, MessageKind, MessageStatus};
+use crate::types::{PinnedMessage, ReactionInfo, ChatMessage, ChatSummary, MessageKind, MessageStatus};
 
 const SCHEMA_VERSION: i64 = 1;
 
@@ -171,7 +171,14 @@ impl Store {
         // Names are looked up across the LID ↔ phone-number aliases of a person.
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS aliases_by_canonical ON aliases (canonical);
-             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS pins (
+                 chat_id TEXT NOT NULL,
+                 message_id TEXT NOT NULL,
+                 pinned_at INTEGER NOT NULL,
+                 expires_at INTEGER NOT NULL,   -- 0: until unpinned
+                 PRIMARY KEY (chat_id, message_id)
+             ) WITHOUT ROWID;",
         )?;
         // Added after the first schema: community parent groups, which have
         // no conversation of their own, are kept but not listed.
@@ -374,6 +381,48 @@ impl Store {
         )?;
         self.refresh_preview(chat_id)?;
         Ok(n > 0)
+    }
+
+    /// Pins or unpins a message. `expires_at` 0 keeps it until unpinned.
+    /// An older pin event never overrides a newer one.
+    pub fn set_pin(&self, chat_id: &str, message_id: &str, pin: bool, at: i64, expires_at: i64) -> rusqlite::Result<()> {
+        if pin {
+            self.conn.execute(
+                "INSERT INTO pins (chat_id, message_id, pinned_at, expires_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (chat_id, message_id) DO UPDATE SET pinned_at = ?3, expires_at = ?4
+                 WHERE excluded.pinned_at >= pins.pinned_at",
+                params![chat_id, message_id, at, expires_at],
+            )?;
+        } else {
+            self.conn.execute(
+                "DELETE FROM pins WHERE chat_id = ?1 AND message_id = ?2 AND pinned_at <= ?3",
+                params![chat_id, message_id, at],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The chat's pinned messages still in force, newest pin first.
+    pub fn pinned(&self, chat_id: &str, now: i64) -> rusqlite::Result<Vec<PinnedMessage>> {
+        let sql = format!(
+            "SELECT p.message_id, m.kind, m.text, m.from_me, {}
+             FROM pins p JOIN messages m ON m.chat_id = p.chat_id AND m.id = p.message_id
+             WHERE p.chat_id = ?1 AND (p.expires_at = 0 OR p.expires_at > ?2) AND m.deleted = 0
+             ORDER BY p.pinned_at DESC LIMIT 3",
+            name_sql("m.sender_id")
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params![chat_id, now], |r| {
+            let kind = MessageKind::from_i64(r.get(1)?);
+            let text: Option<String> = r.get(2)?;
+            Ok(PinnedMessage {
+                message_id: r.get(0)?,
+                preview: crate::convert::preview_text(kind, text.as_deref()),
+                from_me: r.get(3)?,
+                sender_name: r.get(4)?,
+            })
+        })?;
+        rows.collect()
     }
 
     /// Who reacted to a message, ours first.
@@ -783,6 +832,13 @@ mod tests {
         let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
         assert_eq!(m.my_reaction.as_deref(), Some("❤️"));
         assert_eq!(m.reactions.chars().count(), 3);
+        s.set_pin("1@s.whatsapp.net", "ABC", true, 100, 0).unwrap();
+        assert_eq!(s.pinned("1@s.whatsapp.net", 200).unwrap()[0].message_id, "ABC");
+        s.set_pin("1@s.whatsapp.net", "ABC", false, 50, 0).unwrap(); // older unpin: ignored
+        assert_eq!(s.pinned("1@s.whatsapp.net", 200).unwrap().len(), 1);
+        s.set_pin("1@s.whatsapp.net", "ABC", true, 300, 400).unwrap();
+        assert!(s.pinned("1@s.whatsapp.net", 500).unwrap().is_empty()); // expired
+        s.set_pin("1@s.whatsapp.net", "ABC", false, 600, 0).unwrap();
         let who = s.reactions("1@s.whatsapp.net", "ABC").unwrap();
         assert_eq!(who.len(), 2);
         assert!(who[0].from_me && who[0].emoji == "❤️");
