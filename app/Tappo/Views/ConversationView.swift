@@ -304,6 +304,17 @@ struct ConversationView: View {
         }
         #endif
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Shift- or Option-Return in the composer: a new line where the
+            // cursor is, never a send. Handled here, before the text field,
+            // which otherwise treats every Return the same.
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if event.keyCode == 36 || event.keyCode == 76,
+               !flags.intersection([.shift, .option]).isEmpty, flags.isDisjoint(with: [.command, .control]),
+               composerFocused, event.window?.isKeyWindow == true, NSApp.keyWindow?.attachedSheet == nil,
+               let editor = event.window?.firstResponder as? NSTextView, !editor.hasMarkedText() {
+                editor.insertNewlineIgnoringFieldEditor(nil)
+                return nil
+            }
             guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
                   event.charactersIgnoringModifiers == "v",
                   event.window?.isKeyWindow == true,
@@ -545,11 +556,8 @@ struct ComposerView: View {
                     .focused(focused)
                     // Return sends; Shift- or Option-Return starts a new line.
                     .onKeyPress(.return, phases: .down) { press in
-                        if press.modifiers.contains(.option) { return .ignored }
-                        if press.modifiers.contains(.shift) {
-                            draft.append("\n")
-                            return .handled
-                        }
+                        // Shift/Option-Return become new lines in ConversationView's key monitor.
+                        if !press.modifiers.isDisjoint(with: [.shift, .option]) { return .ignored }
                         send()
                         return .handled
                     }
