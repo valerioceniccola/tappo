@@ -539,12 +539,16 @@ final class AudioCenter: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         stop()
-        // Some Ogg Opus notes open but will not play directly: those get
-        // decoded once to a temporary file the player takes.
-        var made = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
-        if made?.prepareToPlay() != true, let decoded = Self.decoded(path) {
+        // Decoded to plain PCM first, as ZapFast decodes into a buffer: on
+        // the Ogg Opus file itself AVAudioPlayer moved its clock on a seek
+        // but the sound went on from where it was.
+        var made: AVAudioPlayer?
+        if let decoded = Self.decoded(path) {
             self.decodedFile = decoded
             made = try? AVAudioPlayer(contentsOf: decoded)
+        }
+        if made?.prepareToPlay() != true {
+            made = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
             _ = made?.prepareToPlay()
         }
         guard let p = made else {
@@ -565,9 +569,13 @@ final class AudioCenter: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    /// Moves the sound itself; the view then reads the position back from
+    /// the player, its only source of truth.
     func seek(to fraction: Double) {
         guard let player else { return }
+        let wasPlaying = player.isPlaying
         player.currentTime = max(0, min(1, fraction)) * player.duration
+        if wasPlaying { player.play() }
         tick()
     }
 
@@ -606,7 +614,9 @@ final class AudioCenter: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func tick() {
-        elapsed = player?.currentTime ?? 0
+        guard let player else { return }
+        elapsed = player.currentTime
+        isPlaying = player.isPlaying
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -663,7 +673,7 @@ struct AudioMessageView: View {
                                 if isCurrent { center.seek(to: value.location.x / geo.size.width) }
                             })
                     }
-                    .frame(height: 24)
+                    .frame(width: Self.waveWidth, height: 16)
                     HStack(spacing: 6) {
                         Text(timeLabel)
                             .font(.system(size: 11))
@@ -717,20 +727,25 @@ struct AudioMessageView: View {
         return center.elapsed / center.duration
     }
 
+    /// As in WhatsApp: thin, close bars no taller than 14 pt, the quiet
+    /// parts as dots; light, and solid where already heard.
     @ViewBuilder
     private var waveform: some View {
-        let bars = info.waveform.flatMap { $0.isEmpty ? nil : Self.resample($0, to: 24) } ?? Self.standIn(message.id, count: 24)
-        HStack(alignment: .center, spacing: 0) {
+        let bars = info.waveform.flatMap { $0.isEmpty ? nil : Self.resample($0, to: Self.barCount) }
+            ?? Self.standIn(message.id, count: Self.barCount)
+        HStack(alignment: .center, spacing: 2) {
             ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
                 let played = Double(index) / Double(bars.count) < progress
                 Capsule()
-                    .fill(played ? Color.primary : Color.secondary.opacity(0.5))
-                    .frame(width: 3, height: max(4, 20 * value))
-                    .frame(maxWidth: .infinity)
+                    .fill(Color.primary.opacity(played ? 0.9 : 0.35))
+                    .frame(width: 2, height: max(2, 14 * value))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(width: Self.waveWidth, height: 16, alignment: .leading)
     }
+
+    static let barCount = 38
+    static let waveWidth: CGFloat = CGFloat(barCount) * 4 - 2
 
     /// Bars for notes that came without a waveform: steady per message, so
     /// they look like a voice note and do not change between redraws.
