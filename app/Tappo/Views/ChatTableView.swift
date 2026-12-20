@@ -203,7 +203,13 @@ final class ChatRowView: NSTableRowView {
     }
 
     override var isSelected: Bool {
-        didSet { if isSelected != oldValue { needsDisplay = true } }
+        didSet {
+            guard isSelected != oldValue else { return }
+            needsDisplay = true
+            // With no system highlight, AppKit does not always pass the
+            // style down: do it, so the cell turns its texts white at once.
+            for case let cell as NSTableCellView in subviews { cell.backgroundStyle = interiorBackgroundStyle }
+        }
     }
 
     override func drawSeparator(in dirtyRect: NSRect) {}
@@ -212,7 +218,7 @@ final class ChatRowView: NSTableRowView {
         super.drawBackground(in: dirtyRect)
         if isSelected {
             NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: 10, yRadius: 10).fill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 1), xRadius: 10, yRadius: 10).fill()
             return
         }
         guard !isNextRowSelected else { return }
@@ -277,7 +283,7 @@ enum ChatMenuItems {
 final class ChatCell: NSTableCellView {
     private let avatar = AvatarView()
     private let title = ChatCell.label(.systemFont(ofSize: NSFont.systemFontSize))
-    private let time = ChatCell.label(.preferredFont(forTextStyle: .caption1))
+    private let time = ChatCell.label(.monospacedDigitSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize, weight: .regular))
     private let preview = ChatCell.label(.preferredFont(forTextStyle: .callout))
     private let badge = BadgeView()
     private let muted = NSImageView()
@@ -334,13 +340,13 @@ final class ChatCell: NSTableCellView {
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: unread ? .semibold : .regular)
         title.textColor = selected ? .white : .labelColor
         time.stringValue = Formatters.listTime(chat.lastMessageAt)
-        time.textColor = selected ? .white.withAlphaComponent(0.85) : (unread ? accent : .secondaryLabelColor)
+        time.textColor = selected ? .white.withAlphaComponent(0.75) : (unread ? accent : .secondaryLabelColor)
         preview.attributedStringValue = previewText(chat, selected: selected, accent: accent)
         badge.isHidden = !unread
-        if unread { badge.configure("\(chat.unreadCount)", color: chat.muted ? .secondaryLabelColor : accent) }
+        if unread { badge.configure("\(chat.unreadCount)", color: selected ? .white.withAlphaComponent(0.3) : chat.muted ? .secondaryLabelColor : accent) }
         muted.isHidden = !chat.muted
         pin.isHidden = !chat.pinned
-        let iconColor: NSColor = selected ? .white.withAlphaComponent(0.7) : .tertiaryLabelColor
+        let iconColor: NSColor = selected ? .white.withAlphaComponent(0.75) : .tertiaryLabelColor
         muted.contentTintColor = iconColor
         pin.contentTintColor = iconColor
         setAccessibilityLabel([chat.title, unread ? "\(chat.unreadCount) non letti" : nil, activity ?? chat.lastMessagePreview]
@@ -352,10 +358,10 @@ final class ChatCell: NSTableCellView {
         if let activity {
             return NSAttributedString(string: activity, attributes: [.font: font, .foregroundColor: selected ? .white : accent])
         }
-        let gray: NSColor = selected ? .white.withAlphaComponent(0.8) : .secondaryLabelColor
+        let gray: NSColor = selected ? .white.withAlphaComponent(0.75) : .secondaryLabelColor
         let out = NSMutableAttributedString()
         if chat.lastMessageFromMe {
-            let tick = selected ? NSColor.white : .secondaryLabelColor
+            let tick = selected ? NSColor.white.withAlphaComponent(0.75) : .secondaryLabelColor
             func symbol(_ name: String, _ color: NSColor, kern: CGFloat = 0) {
                 guard let image = NativeBubble.symbolImage(name, color, size: 9, weight: .semibold) else { return }
                 let a = NSTextAttachment()
@@ -369,7 +375,7 @@ final class ChatCell: NSTableCellView {
             case .sent: out.append(Ticks.attachment(1, tick, font: font))
             case .delivered: out.append(Ticks.attachment(2, tick, font: font))
             case .read:
-                let blue = selected ? NSColor.white : NSColor(Palette.readTicks)
+                let blue = selected ? NSColor.white.withAlphaComponent(0.75) : NSColor(Palette.readTicks)
                 out.append(Ticks.attachment(2, blue, font: font))
             case .failed: symbol("exclamationmark.circle.fill", .systemRed)
             }
@@ -385,12 +391,14 @@ final class ChatCell: NSTableCellView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        let left: CGFloat = 16, right: CGFloat = 18
+        let left: CGFloat = 12, right: CGFloat = 14
         avatar.frame = NSRect(x: left, y: (h - 44) / 2, width: 44, height: 44)
         let textX = left + 44 + 10
         // Name and time on top, two lines of preview under them.
         let topY = h - 12 - 17
-        let timeWidth = ceil(time.intrinsicContentSize.width)
+        // Measured from the text itself, with room to spare: the name gives
+        // way, never the time.
+        let timeWidth = ceil((time.attributedStringValue.size().width)) + 4
         time.frame = NSRect(x: w - right - timeWidth, y: topY, width: timeWidth, height: 16)
         title.frame = NSRect(x: textX, y: topY - 1, width: max(0, w - right - timeWidth - 4 - textX), height: 18)
 
