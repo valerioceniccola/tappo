@@ -291,13 +291,22 @@ struct VisualMediaView: View {
     }
 }
 
-/// A row for documents: icon, name, size; opens in its app on click.
+/// A row for documents: icon, name, size; a click previews it in Tappo
+/// (Quick Look), "Apri con l'app predefinita" hands it to another app.
 struct FileMediaView: View {
     @Environment(AppModel.self) private var model
     let message: ChatMessage
     let info: MediaInfo
 
     @StateObject private var fetcher = MediaFetcher()
+    @State private var preview: URL?
+
+    /// Audio sent as a file (an .ogg, .mp3, .m4a…) plays in the bubble too.
+    static func isAudio(_ info: MediaInfo) -> Bool {
+        if info.mimetype?.hasPrefix("audio/") == true { return true }
+        let ext = (info.fileName as NSString?)?.pathExtension.lowercased() ?? ""
+        return ["ogg", "opus", "oga", "mp3", "m4a", "aac", "wav", "aiff", "caf", "flac"].contains(ext)
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -320,8 +329,14 @@ struct FileMediaView: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.12)))
         .contentShape(Rectangle())
         .onTapGesture { open() }
+        .quickLookPreview($preview)
         .contextMenu {
             Button("Apri") { open() }
+            Button("Apri con l'app predefinita") {
+                Task {
+                    if let path = await fetcher.fetch(model, message) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                }
+            }
             Button("Salva nei Download") {
                 Task {
                     if let path = await fetcher.fetch(model, message) {
@@ -362,7 +377,7 @@ struct FileMediaView: View {
     private func open() {
         Task {
             guard let path = await fetcher.fetch(model, message) else { return }
-            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            preview = URL(fileURLWithPath: path)
         }
     }
 }

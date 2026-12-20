@@ -302,6 +302,8 @@ struct MessageBubble: View {
                     VisualMediaView(message: message, info: info)
                 case .voice, .audio:
                     AudioMessageView(message: message, info: info)
+                case .document where FileMediaView.isAudio(info):
+                    AudioMessageView(message: message, info: info)
                 default:
                     FileMediaView(message: message, info: info)
                 }
