@@ -38,5 +38,15 @@ struct MainView: View {
                     .background(Palette.conversationBackground)
             }
         }
+        .background {
+            // Cmd+1…9 opens the Nth chat of the list.
+            ForEach(1..<10) { n in
+                Button("Chat \(n)") {
+                    if model.chats.count >= n { model.selectedChatId = model.chats[n - 1].id }
+                }
+                .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
+                .hidden()
+            }
+        }
     }
 }

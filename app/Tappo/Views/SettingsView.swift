@@ -29,7 +29,7 @@ private struct GeneralSettings: View {
                     Text("\(Int(textSize)) pt").monospacedDigit().frame(width: 40)
                 }
             }
-            Text("Invio manda il messaggio, Opzione-Invio va a capo.")
+            Text("Invio manda il messaggio, Maiuscole-Invio va a capo.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }

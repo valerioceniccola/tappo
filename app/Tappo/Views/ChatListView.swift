@@ -31,7 +31,27 @@ struct ChatListView: View {
             }
         }
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "Cerca")
+        .modifier(SearchShortcut())
         .navigationTitle("Chat")
+    }
+}
+
+/// Cmd+F moves the focus to the chat search (macOS 15 and later).
+private struct SearchShortcut: ViewModifier {
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .searchFocused($focused)
+                .background {
+                    Button("Cerca") { focused = true }
+                        .keyboardShortcut("f", modifiers: .command)
+                        .hidden()
+                }
+        } else {
+            content
+        }
     }
 }
 

@@ -136,7 +136,21 @@ struct ComposerView: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
                     .focused(focused)
-                    .onSubmit(send)
+                    // Return sends; Shift- or Option-Return starts a new line.
+                    .onKeyPress(.return, phases: .down) { press in
+                        if press.modifiers.contains(.option) { return .ignored }
+                        if press.modifiers.contains(.shift) {
+                            draft.append("\n")
+                            return .handled
+                        }
+                        send()
+                        return .handled
+                    }
+                    .onKeyPress(.escape) {
+                        guard model.replyingTo != nil else { return .ignored }
+                        model.replyingTo = nil
+                        return .handled
+                    }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 18).fill(Palette.incoming))
