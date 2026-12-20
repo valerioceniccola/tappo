@@ -15,34 +15,89 @@ struct ConversationView: View {
     /// Upper bound on what stays in memory for an open chat.
     private let maxLoaded = 600
 
+    @State private var loaded = false
+    @State private var atBottom = true
+    @State private var unseen = 0
+    @State private var pendingAnchor: String?
+
     var body: some View {
         let chat = model.selectedChat
         VStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    if hasOlder {
-                        ProgressView()
-                            .controlSize(.small)
-                            .padding(8)
-                            .onAppear(perform: loadOlder)
-                    }
-                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                        if index == 0 || !sameDay(messages[index - 1].timestamp, message.timestamp) {
-                            DayHeader(text: Formatters.dayHeader(message.timestamp))
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        if hasOlder && loaded && !messages.isEmpty {
+                            ProgressView()
+                                .controlSize(.small)
+                                .padding(8)
+                                .onAppear { loadOlder() }
                         }
-                        MessageBubble(
-                            message: message,
-                            isGroup: chat?.isGroup ?? false,
-                            showSender: index == 0 || messages[index - 1].senderId != message.senderId,
-                            onReply: { model.replyingTo = message; composerFocused = true }
-                        )
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            if index == 0 || !sameDay(messages[index - 1].timestamp, message.timestamp) {
+                                DayHeader(text: Formatters.dayHeader(message.timestamp))
+                            }
+                            MessageBubble(
+                                message: message,
+                                isGroup: chat?.isGroup ?? false,
+                                showSender: index == 0 || messages[index - 1].senderId != message.senderId,
+                                onReply: { model.replyingTo = message; composerFocused = true }
+                            )
+                            .id(message.id)
+                        }
+                        // Tells whether the end of the chat is on screen.
+                        Color.clear.frame(height: 1)
+                            .id("bottom")
+                            .onAppear { atBottom = true; unseen = 0 }
+                            .onDisappear { atBottom = false }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                }
+                .defaultScrollAnchor(.bottom)
+                // Shown only once the first page is in, so opening a chat
+                // never shows it jumping to the bottom.
+                .opacity(loaded ? 1 : 0)
+                .background(Palette.conversationBackground)
+                .overlay(alignment: .bottomTrailing) {
+                    if !atBottom && loaded {
+                        Button {
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        } label: {
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .frame(width: 36, height: 36)
+                                    .background(Circle().fill(Palette.incoming).shadow(radius: 2))
+                                if unseen > 0 {
+                                    Text("\(unseen)")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 5).padding(.vertical, 1)
+                                        .background(Capsule().fill(Palette.accent))
+                                        .offset(x: 6, y: -6)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .padding(16)
+                        .accessibilityLabel("Vai in fondo")
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .onChange(of: pendingAnchor) {
+                    // After a page of older messages, keep the same message on top.
+                    guard let anchor = pendingAnchor else { return }
+                    proxy.scrollTo(anchor, anchor: .top)
+                    pendingAnchor = nil
+                }
+                .onChange(of: messages.last?.id) { old, new in
+                    guard loaded, old != nil, new != old else { return }
+                    if atBottom || messages.last?.fromMe == true {
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    } else {
+                        unseen += 1
+                    }
+                }
             }
-            .defaultScrollAnchor(.bottom)
-            .background(Palette.conversationBackground)
 
             ComposerView(draft: $draft, focused: $composerFocused) {
                 model.send(draft, in: chatId)
@@ -50,7 +105,9 @@ struct ConversationView: View {
             }
         }
         .navigationTitle(chat?.title ?? "")
-        .navigationSubtitle(chat?.isGroup == true ? "Gruppo" : "")
+        // Always a subtitle, so the header keeps its height from chat to chat.
+        .navigationSubtitle(subtitle(chat))
+        .toolbarBackground(Palette.incoming, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
         .onAppear {
             reload()
@@ -66,22 +123,34 @@ struct ConversationView: View {
         .onDisappear { model.replyingTo = nil }
     }
 
+    private func subtitle(_ chat: ChatSummary?) -> String {
+        guard let chat else { return " " }
+        if chat.isGroup { return "Gruppo" }
+        let parts = chat.id.split(separator: "@")
+        if parts.count == 2, parts[1] == "s.whatsapp.net", chat.title != "+\(parts[0])" { return "+\(parts[0])" }
+        return " "
+    }
+
     private func reload() {
         let count = min(max(Int(pageSize), messages.count), maxLoaded)
         messages = (try? model.core?.messages(chatId: chatId, beforeTimestamp: nil, limit: UInt32(count))) ?? []
         if messages.count < count { hasOlder = false }
+        if !loaded {
+            // Let the first layout settle at the bottom before showing it.
+            DispatchQueue.main.async { loaded = true }
+        }
     }
 
     private func loadOlder() {
-        guard let oldest = messages.first else {
-            hasOlder = false
-            return
-        }
+        guard let oldest = messages.first else { return }
         let page = (try? model.core?.messages(chatId: chatId, beforeTimestamp: oldest.timestamp, limit: pageSize)) ?? []
         if page.count < Int(pageSize) { hasOlder = false }
         // Messages sharing the boundary second may come back again.
         let known = Set(messages.map(\.id))
-        messages.insert(contentsOf: page.filter { !known.contains($0.id) }, at: 0)
+        let fresh = page.filter { !known.contains($0.id) }
+        guard !fresh.isEmpty else { return }
+        messages.insert(contentsOf: fresh, at: 0)
+        pendingAnchor = oldest.id
         if messages.count > maxLoaded * 2 { messages.removeLast(messages.count - maxLoaded * 2) }
     }
 
