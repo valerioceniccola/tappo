@@ -80,9 +80,15 @@ final class AppModel {
     private let notifier = Notifier()
 
     init() {
-        let dir = FileManager.default
+        var dir = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Tappo", isDirectory: true)
+        #if DEBUG
+        // `-TappoDataDir <path>`: another data folder (the demo for screenshots).
+        if let other = UserDefaults.standard.string(forKey: "TappoDataDir") {
+            dir = URL(fileURLWithPath: other, isDirectory: true)
+        }
+        #endif
         let bridge = ListenerBridge()
         var core: TappoCore?
         var failure: String?
@@ -183,6 +189,12 @@ final class AppModel {
         if UserDefaults.standard.bool(forKey: "TappoBenchSwitch") {
             setvbuf(stdout, nil, _IONBF, 0)
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.benchSwitch(0) }
+        }
+        // `-TappoDemo YES`: never connects; shows the data folder as it is.
+        if UserDefaults.standard.bool(forKey: "TappoDemo") {
+            connection = .connected
+            reloadChats()
+            return
         }
         #endif
         core?.start()
