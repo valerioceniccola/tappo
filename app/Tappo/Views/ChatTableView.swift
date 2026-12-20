@@ -21,8 +21,10 @@ struct ChatTableView: NSViewRepresentable {
         table.onPick = { [weak coordinator = context.coordinator] row in coordinator?.pick(row) }
         table.headerView = nil
         table.style = .sourceList
-        table.selectionHighlightStyle = .regular
-        table.rowHeight = 58
+        // The row draws its own selection (ChatRowView): the source list's
+        // material otherwise turns it gray whenever the window is not key.
+        table.selectionHighlightStyle = .none
+        table.rowHeight = 70
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.backgroundColor = .clear
         table.allowsEmptySelection = true
@@ -188,20 +190,34 @@ final class ChatTable: NSTableView {
     }
 }
 
-/// The open chat on a soft gray, as in WhatsApp, instead of the system blue;
-/// texts keep their colors.
+/// The open chat as in Messages: a rounded capsule in the system accent
+/// color, white texts. Drawn only from the selection the model sets, so it
+/// comes with the chat, never before it; thin separators after the avatar.
 final class ChatRowView: NSTableRowView {
-    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
-    /// Never the focused (blue) look, whoever has the keyboard.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { isSelected ? .emphasized : .normal }
+    /// The system's own focused look stays off: ours is the same whoever
+    /// has the keyboard.
     override var isEmphasized: Bool {
         get { false }
         set {}
     }
 
-    override func drawSelection(in dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 6, dy: 1)
-        NSColor.labelColor.withAlphaComponent(0.1).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+    override var isSelected: Bool {
+        didSet { if isSelected != oldValue { needsDisplay = true } }
+    }
+
+    override func drawSeparator(in dirtyRect: NSRect) {}
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        if isSelected {
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: 10, yRadius: 10).fill()
+            return
+        }
+        guard !isNextRowSelected else { return }
+        NSColor.separatorColor.setFill()
+        NSRect(x: 72, y: bounds.maxY - 0.5, width: bounds.width - 72 - 14, height: 0.5).fill()
     }
 }
 
@@ -272,7 +288,10 @@ final class ChatCell: NSTableCellView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         title.lineBreakMode = .byTruncatingTail
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
         preview.lineBreakMode = .byTruncatingTail
+        preview.maximumNumberOfLines = 2
+        preview.cell?.wraps = true
         time.alignment = .right
         for (view, name) in [(muted, "bell.slash.fill"), (pin, "pin.fill")] {
             view.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -358,7 +377,7 @@ final class ChatCell: NSTableCellView {
         }
         out.append(NSAttributedString(string: chat.lastMessagePreview ?? " ", attributes: [.font: font, .foregroundColor: gray]))
         let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
+        style.lineBreakMode = .byWordWrapping
         out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
         return out
     }
@@ -366,28 +385,29 @@ final class ChatCell: NSTableCellView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        let left: CGFloat = 8, right: CGFloat = 10
-        avatar.frame = NSRect(x: left, y: (h - 42) / 2, width: 42, height: 42)
-        let textX = left + 42 + 10
-        let topY = h / 2 + 1
+        let left: CGFloat = 16, right: CGFloat = 18
+        avatar.frame = NSRect(x: left, y: (h - 44) / 2, width: 44, height: 44)
+        let textX = left + 44 + 10
+        // Name and time on top, two lines of preview under them.
+        let topY = h - 12 - 17
         let timeWidth = ceil(time.intrinsicContentSize.width)
         time.frame = NSRect(x: w - right - timeWidth, y: topY, width: timeWidth, height: 16)
         title.frame = NSRect(x: textX, y: topY - 1, width: max(0, w - right - timeWidth - 4 - textX), height: 18)
 
         var trailing = w - right
-        let bottomY = h / 2 - 19
+        let bottomY = topY - 34
         if !badge.isHidden {
             let size = badge.fittingSize
             trailing -= size.width
-            badge.frame = NSRect(x: trailing, y: bottomY + 1, width: size.width, height: size.height)
+            badge.frame = NSRect(x: trailing, y: bottomY + 17, width: size.width, height: size.height)
             trailing -= 4
         }
         for icon in [pin, muted] where !icon.isHidden {
             trailing -= 11
-            icon.frame = NSRect(x: trailing, y: bottomY + 2, width: 11, height: 14)
+            icon.frame = NSRect(x: trailing, y: bottomY + 18, width: 11, height: 14)
             trailing -= 3
         }
-        preview.frame = NSRect(x: textX, y: bottomY, width: max(0, trailing - textX - 2), height: 18)
+        preview.frame = NSRect(x: textX, y: bottomY, width: max(0, trailing - textX - 2), height: 34)
     }
 }
 
