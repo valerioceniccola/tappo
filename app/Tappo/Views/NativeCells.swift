@@ -256,7 +256,9 @@ enum NativeBubble {
             ideal = max(ideal, max(line, author) + 21 + 4, 160)
         }
         let inner = ceil(min(ideal, limit))
-        let top: CGFloat = showSender ? 6 : 0
+        // With the 5 pt tail below the run before and the 3 pt row gap:
+        // 9 pt between runs, Messages' 8–9.
+        let top: CGFloat = showSender ? 1 : 0
         var y: CGFloat = top + 7
         if senderText != nil {
             l.sender = NSRect(x: 12, y: y, width: inner, height: senderSize.height)
@@ -308,7 +310,7 @@ enum NativeBubble {
         // The field draws its text 2 pt in: 10 here is Messages' 12 on screen.
         l.body = NSRect(x: 10, y: y, width: finalInner + 4, height: bodyHeight)
         y += bodyHeight
-        y += l.metaOwnLine ? metaSize.height + 5 : 6
+        y += l.metaOwnLine ? metaSize.height + 4 : 5
         let outer = finalInner + 24
         let x = m.fromMe ? width - 16 - outer : 16
         l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
@@ -408,8 +410,8 @@ final class NativeTextCell: NSTableCellView {
 
         // The view reaches past the bubble on the outer side for the tail.
         bubble.frame = m.fromMe
-            ? NSRect(x: l.bubble.minX, y: l.bubble.minY, width: l.bubble.width + BubbleBackground.tailWidth, height: l.bubble.height)
-            : NSRect(x: l.bubble.minX - BubbleBackground.tailWidth, y: l.bubble.minY, width: l.bubble.width + BubbleBackground.tailWidth, height: l.bubble.height)
+            ? NSRect(x: l.bubble.minX, y: l.bubble.minY, width: l.bubble.width + BubbleBackground.tailWidth, height: l.bubble.height + BubbleBackground.tailDrop)
+            : NSRect(x: l.bubble.minX - BubbleBackground.tailWidth, y: l.bubble.minY, width: l.bubble.width + BubbleBackground.tailWidth, height: l.bubble.height + BubbleBackground.tailDrop)
         bubble.fromMe = m.fromMe
         bubble.tail = c.tail
         bubble.needsDisplay = true
@@ -560,6 +562,8 @@ private final class BodyField: NSTextField {
 /// outer corner on the last bubble of a run.
 private final class BubbleBackground: NSView {
     static let tailWidth: CGFloat = 5
+    /// How far the tail reaches below the bubble, as in Messages.
+    static let tailDrop: CGFloat = 5
     var fromMe = false
     var tail = false
     override var isFlipped: Bool { true }
@@ -568,7 +572,7 @@ private final class BubbleBackground: NSView {
         let w = Self.tailWidth
         // Built for a bubble on the right (tail sticking out right), then
         // mirrored for the left: one path, filled once, so no seam.
-        let r = NSRect(x: 0, y: 0, width: bounds.width - w, height: bounds.height)
+        let r = NSRect(x: 0, y: 0, width: bounds.width - w, height: bounds.height - Self.tailDrop)
         let radius = min(17, r.height / 2)
         let p: NSBezierPath
         if tail {
@@ -580,10 +584,13 @@ private final class BubbleBackground: NSView {
             p.line(to: NSPoint(x: e - radius, y: y0))
             p.appendArc(withCenter: NSPoint(x: e - radius, y: y0 + radius), radius: radius, startAngle: 270, endAngle: 0)
             p.line(to: NSPoint(x: e, y: b - radius))
-            p.curve(to: NSPoint(x: e + w - 0.6, y: b),
-                    controlPoint1: NSPoint(x: e, y: b - 5), controlPoint2: NSPoint(x: e + 1.2, y: b - 0.8))
-            p.curve(to: NSPoint(x: e - 12, y: b),
-                    controlPoint1: NSPoint(x: e - 1.5, y: b - 1.6), controlPoint2: NSPoint(x: e - 6, y: b))
+            // Messages' hook: down the side, out and below the bubble to a
+            // small rounded tip, then back up into the bottom edge.
+            let d = Self.tailDrop
+            p.curve(to: NSPoint(x: e + w - 0.5, y: b + d - 0.3),
+                    controlPoint1: NSPoint(x: e, y: b - 3), controlPoint2: NSPoint(x: e + 1.5, y: b + d - 2))
+            p.curve(to: NSPoint(x: e - 9, y: b),
+                    controlPoint1: NSPoint(x: e - 1, y: b + d - 0.5), controlPoint2: NSPoint(x: e - 5, y: b + 0.5))
             p.line(to: NSPoint(x: x0 + radius, y: b))
             p.appendArc(withCenter: NSPoint(x: x0 + radius, y: b - radius), radius: radius, startAngle: 90, endAngle: 180)
             p.line(to: NSPoint(x: x0, y: y0 + radius))

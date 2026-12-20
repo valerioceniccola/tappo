@@ -101,7 +101,7 @@ struct MessageListView: NSViewRepresentable {
             table.style = .plain
             table.backgroundColor = .clear
             table.selectionHighlightStyle = .none
-            table.intercellSpacing = NSSize(width: 0, height: 2)
+            table.intercellSpacing = NSSize(width: 0, height: 3)
             table.rowHeight = 40
             table.gridStyleMask = []
             table.focusRingType = .none
@@ -289,7 +289,9 @@ struct MessageListView: NSViewRepresentable {
                 }
                 let newDay = previous.map { !Self.sameDay($0.timestamp, message.timestamp) } ?? true
                 if newDay { rows.append(.day(Formatters.dayHeader(message.timestamp))) }
-                let showSender = newDay || previous?.senderId != message.senderId || previous?.kind == .system
+                // As in Messages, a pause also starts a new run (and so a tail).
+                let pause = previous.map { message.timestamp - $0.timestamp > Self.runPause } ?? false
+                let showSender = newDay || pause || previous?.senderId != message.senderId || previous?.kind == .system
                 // An album: 4+ photos in a row, not split by the unread line or a new day.
                 var end = index + 1
                 while end < messages.count, AlbumView.groupable(messages[end], after: messages[end - 1]),
@@ -510,7 +512,7 @@ struct MessageListView: NSViewRepresentable {
             case .album(let ms, let showSender):
                 key = "album|\(ms.map(\.id).joined(separator: ","))|\(ms.last?.status ?? .pending)|\(showSender)|\(parent.isGroup)|\(Int(width))"
             case .message(let m, let showSender):
-                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(m.starred)|\(m.forwarded)|\(m.replyPreview?.count ?? -1)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))"
+                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(m.starred)|\(m.forwarded)|\(m.replyPreview?.count ?? -1)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))|\(endsRun(at: row))"
             }
             if let known = Self.heights[key] { return known }
             #if DEBUG
@@ -519,6 +521,7 @@ struct MessageListView: NSViewRepresentable {
             let height: CGFloat
             if case .message(let m, let showSender) = rows[row], NativeBubble.handles(m) {
                 height = NativeBubble.layout(m, showSender: showSender, isGroup: parent.isGroup, width: width).height
+                    + (endsRun(at: row) ? 5 : 0)
             } else {
                 sizer.rootView = content(rows[row], parent, width: width)
                 let size = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
@@ -528,6 +531,9 @@ struct MessageListView: NSViewRepresentable {
             Self.heights[key] = height
             return height
         }
+
+        /// Seconds between two messages of one sender that start a new run.
+        static let runPause: Int64 = 180
 
         /// Whether the message at `row` is the last of its sender's run.
         private func endsRun(at row: Int) -> Bool {
