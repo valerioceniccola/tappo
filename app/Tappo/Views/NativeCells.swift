@@ -245,6 +245,16 @@ enum NativeBubble {
             forwardedSize = self.size(forwardedText(m), width: .greatestFiniteMagnitude, lines: 1)
             ideal = max(ideal, forwardedSize.width)
         }
+        // A quote is as wide as its one-line preview would like (up to the
+        // limit), so a short reply does not squeeze it into a narrow column.
+        if let preview = m.replyPreview {
+            let line = self.size(NSAttributedString(string: preview, attributes: [.font: caption]),
+                                 width: .greatestFiniteMagnitude, lines: 1).width
+            let author = replyAuthor(m).map {
+                self.size(NSAttributedString(string: $0, attributes: [.font: captionBold]), width: .greatestFiniteMagnitude, lines: 1).width
+            } ?? 0
+            ideal = max(ideal, max(line, author) + 21 + 4, 160)
+        }
         let inner = ceil(min(ideal, limit))
         let top: CGFloat = showSender ? 6 : 0
         var y: CGFloat = top + 7
