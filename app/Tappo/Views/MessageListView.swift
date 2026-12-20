@@ -208,9 +208,10 @@ struct MessageListView: NSViewRepresentable {
                 #if DEBUG
                 Bench.mark("reloaded")
                 #endif
-                if let line = rows.firstIndex(where: { if case .unread = $0 { return true } else { return false } }),
-                   line > 2 {
-                    // Open at the first unread message, as WhatsApp does.
+                if let line = rows.firstIndex(where: { if case .unread = $0 { return true } else { return false } }) {
+                    // Open at the first unread message, as WhatsApp does,
+                    // even when it is the first of the page (more unread
+                    // than one page went to the bottom instead).
                     scrollToRow(line)
                 } else {
                     scrollToBottom()
