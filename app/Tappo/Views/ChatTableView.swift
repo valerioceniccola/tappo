@@ -40,11 +40,12 @@ struct ChatTableView: NSViewRepresentable {
         table.menu = menu
         table.setAccessibilityLabel("Chat")
 
-        let scroll = NSScrollView()
+        let scroll = OverlayScrollView()
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
+        scroll.scrollerStyle = .overlay
         context.coordinator.table = table
         return scroll
     }
@@ -550,5 +551,15 @@ final class BadgeView: NSView {
         layer?.cornerRadius = bounds.height / 2
         let h = ceil(label.intrinsicContentSize.height)
         label.frame = NSRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
+    }
+}
+
+/// The list's scroller floats over the rows and leaves no track: with
+/// "show scroll bars: always" (a mouse attached) a legacy scroller drew a
+/// lighter strip along the sidebar's edge and narrowed the rows.
+final class OverlayScrollView: NSScrollView {
+    override var scrollerStyle: NSScroller.Style {
+        get { .overlay }
+        set { super.scrollerStyle = .overlay }
     }
 }
