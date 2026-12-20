@@ -17,6 +17,7 @@ struct MessageBubble: View {
     @State private var pickerShown = false
     @State private var fullPicker = false
     @State private var reactionsAnchor = PopoverAnchor.Box()
+    @State private var bubbleAnchor = PopoverAnchor.Box()
 
     static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
@@ -24,7 +25,7 @@ struct MessageBubble: View {
         HStack(alignment: .center, spacing: 6) {
             if message.fromMe { hoverActions }
             VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -6) {
-                bubble
+                bubble.background(PopoverAnchor(box: bubbleAnchor))
                 if !message.reactions.isEmpty {
                     ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
                         .padding(.horizontal, 10)
@@ -48,6 +49,10 @@ struct MessageBubble: View {
                         Button(message.myReaction == emoji ? "\(emoji) ✓" : emoji) {
                             model.react(to: message, with: emoji)
                         }
+                    }
+                    Divider()
+                    Button("Tutte le emoji…") {
+                        if let view = bubbleAnchor.view { ReactionPicker.show(for: message, model: model, from: view) }
                     }
                 }
                 Button("Rispondi", action: onReply)
@@ -155,7 +160,10 @@ struct MessageBubble: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        Button { fullPicker = true } label: {
+                        Button {
+                            pickerShown = false
+                            if let view = bubbleAnchor.view { ReactionPicker.show(for: message, model: model, from: view) }
+                        } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.secondary)
@@ -547,4 +555,20 @@ struct PopoverAnchor: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: NSView, context: Context) { box.view = view }
+}
+
+/// The full emoji picker for a reaction, in an AppKit popover on the bubble
+/// (it stays open however the row is redrawn).
+@MainActor
+enum ReactionPicker {
+    static func show(for message: ChatMessage, model: AppModel, from view: NSView) {
+        guard view.window != nil else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: EmojiPicker { [weak popover] emoji in
+            model.react(to: message, with: emoji)
+            popover?.close()
+        })
+        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+    }
 }

@@ -399,6 +399,10 @@ final class NativeTextCell: NSTableCellView {
             self?.pickerOpen = open
             if !open, let self, !self.isMouseInside { self.removeActions() }
         })
+        view.rootView.onFullPicker = { [weak self] in
+            guard let self else { return }
+            ReactionPicker.show(for: m, model: c.model, from: self.bubble)
+        }
         view.frame = l.actions
         addSubview(view)
         actions = view
@@ -439,6 +443,11 @@ final class NativeTextCell: NSTableCellView {
         for emoji in MessageBubble.quickReactions {
             react.addItem(BlockMenuItem(m.myReaction == emoji ? "\(emoji) ✓" : emoji) { model.react(to: m, with: emoji) })
         }
+        react.addItem(.separator())
+        react.addItem(BlockMenuItem("Tutte le emoji…") { [weak self] in
+            guard let self else { return }
+            ReactionPicker.show(for: m, model: model, from: self.bubble)
+        })
         let reactItem = NSMenuItem(title: "Reagisci", action: nil, keyEquivalent: "")
         reactItem.submenu = react
         menu.addItem(reactItem)
@@ -608,6 +617,8 @@ struct HoverActionsView: View {
     let model: AppModel
     let onReply: () -> Void
     let onPicker: (Bool) -> Void
+    /// Opens the full emoji picker on the bubble (this view may go away).
+    var onFullPicker: () -> Void = {}
 
     @State private var pickerShown = false
     @State private var fullPicker = false
@@ -616,6 +627,7 @@ struct HoverActionsView: View {
         HStack(spacing: 4) {
             if message.fromMe { forward; reply; react } else { react; reply; forward }
         }
+
         .frame(width: NativeBubble.hoverWidth, alignment: message.fromMe ? .trailing : .leading)
         .onChange(of: pickerShown) {
             if !pickerShown { fullPicker = false }
@@ -665,7 +677,10 @@ struct HoverActionsView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        Button { fullPicker = true } label: {
+                        Button {
+                            pickerShown = false
+                            onFullPicker()
+                        } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(.secondary)
