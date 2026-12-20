@@ -97,7 +97,9 @@ struct MediaViewer: View {
     @ViewBuilder
     private var content: some View {
         if isVideo, let player {
-            VideoPlayer(player: player)
+            // AppKit's player, not SwiftUI's VideoPlayer: on this macOS
+            // SwiftUI's crashed the app as it was first built.
+            PlayerView(player: player)
         } else if !isVideo, let image {
             Image(nsImage: image)
                 .resizable()
@@ -279,5 +281,27 @@ private struct KeyCatcher: NSViewRepresentable {
             default: super.keyDown(with: event)
             }
         }
+    }
+}
+
+/// The system's video player view with its controls, wrapped for SwiftUI.
+private struct PlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .floating
+        view.videoGravity = .resizeAspect
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
+        view.player?.pause()
+        view.player = nil
     }
 }

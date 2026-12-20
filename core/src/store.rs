@@ -915,7 +915,11 @@ impl Store {
             return Ok(Vec::new());
         }
         let filter = format!(" AND m.deleted = 0 AND m.kind IN ({})", list.join(","));
-        self.messages_where(chat_id, None, limit, &filter)
+        // A page comes oldest first: turn it, so the grid starts from the
+        // newest as its doc says (it showed the oldest of the 60 on top).
+        let mut page = self.messages_where(chat_id, None, limit, &filter)?;
+        page.reverse();
+        Ok(page)
     }
 
     fn messages_where(&self, chat_id: &str, before_ts: Option<i64>, limit: u32, filter: &str) -> rusqlite::Result<Vec<ChatMessage>> {
