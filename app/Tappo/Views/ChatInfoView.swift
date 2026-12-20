@@ -17,6 +17,8 @@ struct ChatInfoView: View {
     @State private var media: [ChatMessage] = []
     @State private var documents: [ChatMessage] = []
     @State private var starred = 0
+    /// The other groups of the chat's community, on this Mac.
+    @State private var communityGroups: [ChatSummary] = []
     @State private var copied = false
 
     var body: some View {
@@ -73,6 +75,7 @@ struct ChatInfoView: View {
                     }
                 }
                 if showingDocuments { documentsSection }
+                if chat.communityId != nil { communitySection }
                 if chat.isGroup { membersSection }
                 if !media.isEmpty { mediaSection }
             }
@@ -103,7 +106,9 @@ struct ChatInfoView: View {
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
             Group {
-                if chat.isGroup {
+                if chat.isAnnouncement {
+                    Text("Annunci della community")
+                } else if chat.isGroup {
                     if let group {
                         Text("\(group.members.count) partecipanti")
                     } else {
@@ -193,6 +198,38 @@ struct ChatInfoView: View {
         }
     }
 
+    /// The community this group is part of, and its other groups: a click
+    /// opens one.
+    private var communitySection: some View {
+        titled("Community \(chat.communityTitle ?? "")") {
+            ForEach(communityGroups, id: \.id) { other in
+                Button {
+                    model.selectedChatId = other.id
+                } label: {
+                    HStack(spacing: 10) {
+                        ChatAvatar(chat: other, model: model).frame(width: 30, height: 30)
+                        Text(other.isAnnouncement ? "Annunci" : other.title).lineLimit(1)
+                        Spacer()
+                        if other.id == chat.id {
+                            Text("questo gruppo").font(.caption).foregroundStyle(.secondary)
+                        } else if other.unreadCount > 0 {
+                            Text("\(other.unreadCount)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 7)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(other.id == chat.id)
+                if other.id != communityGroups.last?.id { Divider().padding(.leading, 40) }
+            }
+            if communityGroups.isEmpty {
+                Text("Nessun altro gruppo della community su questo Mac.")
+                    .font(.callout).foregroundStyle(.secondary).padding(.vertical, 10)
+            }
+        }
+    }
+
     private var membersSection: some View {
         titled(group.map { "\($0.members.count) partecipanti" } ?? "Partecipanti") {
             if let group {
@@ -257,6 +294,9 @@ struct ChatInfoView: View {
     // MARK: Data
 
     private func load() async {
+        if let community = chat.communityId {
+            communityGroups = (try? model.core?.communityGroups(communityId: community)) ?? []
+        }
         let core = model.core, id = chat.id, isGroup = chat.isGroup
         group = nil
         groupFailed = false
