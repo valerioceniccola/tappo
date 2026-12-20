@@ -63,25 +63,33 @@ struct GifPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.secondary.opacity(0.2)))
         .shadow(radius: 8, y: 2)
         .task(id: query) {
-            // Typing pauses before asking GIPHY.
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            guard !Task.isCancelled else { return }
+            // A new word: the old GIFs go at once and the wait shows, so
+            // "@gif ciao" never keeps the cats of "@gif cat".
+            let asked = query
+            results = []
+            selected = 0
+            failure = nil
             loading = true
-            defer { loading = false }
+            // Typing pauses before asking GIPHY; a newer word cancels this.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
             do {
-                let found = try await Giphy.search(query)
-                guard !Task.isCancelled else { return }
+                let found = try await Giphy.search(asked)
+                // Only the answer to the word still in the box.
+                guard !Task.isCancelled, asked == query else { return }
                 results = found
                 selected = 0
                 failure = nil
             } catch let error as Giphy.Failure {
+                guard !Task.isCancelled, asked == query else { return }
                 results = []
                 failure = error
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, asked == query else { return }
                 results = []
                 failure = .network
             }
+            loading = false
         }
     }
 

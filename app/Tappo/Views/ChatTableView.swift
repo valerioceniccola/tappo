@@ -413,10 +413,14 @@ final class ChatCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let w = bounds.width, h = bounds.height
+        // Measured from the row, not the cell: with the window active the
+        // source-list table insets the cell again (~17 pt a side) after the
+        // row has laid it out, and the margins doubled.
+        let dx = frame.minX
+        let w = (superview?.bounds.width ?? bounds.width) - dx, h = bounds.height
         // Capsule 6 pt from the sidebar, 46 pt photo 6 pt inside it, text
         // 10 pt after it, time 8 pt from the capsule's right edge.
-        let left: CGFloat = 12, right: CGFloat = 14
+        let left: CGFloat = 12 - dx, right: CGFloat = 14
         avatar.frame = NSRect(x: left, y: (h - 46) / 2, width: 46, height: 46)
         let textX = left + 46 + 10
         // Name and time on top, two lines of preview under them.

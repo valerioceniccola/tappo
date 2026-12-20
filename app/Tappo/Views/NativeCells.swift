@@ -169,6 +169,13 @@ enum NativeBubble {
         return out
     }
 
+    /// The reactions capsule: a dark gray a step off the received bubble,
+    /// so it reads on it as on the wallpaper.
+    static let reactionFill = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0.27, alpha: 1) : NSColor(white: 0.9, alpha: 1)
+    }
+
     static func reactionsText(_ reactions: String) -> NSAttributedString {
         var order: [String] = []
         var seen = Set<String>()
@@ -341,10 +348,13 @@ enum NativeBubble {
         l.height = l.bubble.maxY
         if !m.reactions.isEmpty {
             let s = self.size(reactionsText(m.reactions), width: .greatestFiniteMagnitude, lines: 1)
-            let w = s.width + 12, h = s.height + 4
+            // Even padding around the emoji; half the capsule over the
+            // bubble's bottom edge, 10 pt in from its side, and the room
+            // it sticks out kept under it.
+            let w = s.width + 12, h = s.height + 6
             let rx = m.fromMe ? l.bubble.maxX - 10 - w : l.bubble.minX + 10
-            l.reactions = NSRect(x: rx, y: l.bubble.maxY - 6, width: w, height: h)
-            l.height = l.bubble.maxY - 6 + h + 4
+            l.reactions = NSRect(x: rx, y: l.bubble.maxY - h / 2, width: w, height: h)
+            l.height = l.bubble.maxY + h / 2 + 4
         }
         let groupMid = (l.bubble.minY + (l.reactions?.maxY ?? l.bubble.maxY)) / 2
         let ax = m.fromMe ? l.bubble.minX - 6 - hoverWidth : l.bubble.maxX + 6
@@ -713,18 +723,17 @@ private final class ReactionsPill: NSView {
     func configure(_ text: NSAttributedString, mine: Bool) {
         self.mine = mine
         label.attributedStringValue = text
-        label.frame = bounds.insetBy(dx: 6, dy: 2)
+        label.frame = bounds.insetBy(dx: 6, dy: 3)
         setAccessibilityLabel("Reazioni: \(text.string)")
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: bounds.height / 2, yRadius: bounds.height / 2)
-        NSColor(Palette.incoming).setFill()
+        // Filled, no outline, as in WhatsApp and Messages: whose reaction
+        // it is shows in the popover, where yours can be removed.
+        let path = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        NativeBubble.reactionFill.setFill()
         path.fill()
-        (mine ? NSColor(Palette.accent).withAlphaComponent(0.7) : NSColor.black.withAlphaComponent(0.25)).setStroke()
-        path.lineWidth = 1
-        path.stroke()
     }
 
     override func mouseDown(with event: NSEvent) {}

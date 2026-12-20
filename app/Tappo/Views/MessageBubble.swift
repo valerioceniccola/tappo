@@ -24,7 +24,7 @@ struct MessageBubble: View {
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
             if message.fromMe { hoverActions }
-            VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -6) {
+            VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -10) {
                 bubble.background(PopoverAnchor(box: bubbleAnchor))
                 if !message.reactions.isEmpty {
                     ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
@@ -509,12 +509,9 @@ private struct ReactionsCapsule: View {
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(
-            Capsule()
-                .fill(Palette.incoming)
-                .overlay(Capsule().strokeBorder(mine != nil ? Palette.accent.opacity(0.7) : .black.opacity(0.25), lineWidth: 1))
-        )
+        .padding(.vertical, 3)
+        // Filled, no outline, as the text bubbles' capsule.
+        .background(Capsule().fill(Color(nsColor: NativeBubble.reactionFill)))
         .help("Chi ha reagito")
     }
 
