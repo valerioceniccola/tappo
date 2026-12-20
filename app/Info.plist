@@ -20,5 +20,13 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://github.com/valerioceniccola/tappo/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>oSBevJr4L1DUG4OuWkryTuGmYjxw/dvaOsxt4fjMM6s=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
 </dict>
 </plist>

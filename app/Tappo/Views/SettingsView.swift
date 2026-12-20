@@ -32,6 +32,7 @@ private struct GeneralSettings: View {
                 }
             }
             WallpaperSettings()
+            UpdateSettings()
             Section("GIF") {
                 GiphyKeyField()
             }

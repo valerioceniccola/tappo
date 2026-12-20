@@ -4,6 +4,10 @@ options:
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.6.0"
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -16,6 +20,8 @@ targets:
     sources:
       - path: Tappo
       - path: Generated/tappo_core.swift
+    dependencies:
+      - package: Sparkle
     # LocalAssets/ holds files kept out of git (the app icon, the chat
     # pattern): copied when present, so clean clones build without them.
     preBuildScripts:
@@ -24,6 +30,8 @@ targets:
         script: |
           dest="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
           mkdir -p "$dest"
+          # Public builds (TAPPO_PUBLIC=1) never carry them.
+          if [ "${TAPPO_PUBLIC}" = "1" ]; then exit 0; fi
           for f in AppIcon.icns ChatPattern.png; do
             if [ -f "${PROJECT_DIR}/LocalAssets/$f" ]; then cp "${PROJECT_DIR}/LocalAssets/$f" "$dest/"; fi
           done
@@ -33,6 +41,10 @@ targets:
         CFBundleIconFile: AppIcon
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        SUFeedURL: https://github.com/valerioceniccola/tappo/releases/latest/download/appcast.xml
+        SUPublicEDKey: oSBevJr4L1DUG4OuWkryTuGmYjxw/dvaOsxt4fjMM6s=
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.valerioceniccola.tappo
@@ -46,7 +58,12 @@ targets:
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/../core/target/universal-release
         OTHER_LDFLAGS: "-ltappo_core -framework Security -framework SystemConfiguration -framework CoreFoundation"
         ENABLE_HARDENED_RUNTIME: NO
+        CODE_SIGN_ENTITLEMENTS: Tappo/Tappo.entitlements
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         DEAD_CODE_STRIPPING: YES
         COMBINE_HIDPI_IMAGES: YES
+      configs:
+        # Notarization needs the hardened runtime: release builds only.
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES

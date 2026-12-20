@@ -10,3 +10,4 @@ app/LocalAssets/
 
 # Working notes (private: chat names)
 notes/
+dist/
