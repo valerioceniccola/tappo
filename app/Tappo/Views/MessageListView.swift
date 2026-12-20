@@ -554,6 +554,12 @@ struct MessageListView: NSViewRepresentable {
         func tableViewColumnDidResize(_ notification: Notification) {
             guard let table, !rows.isEmpty else { return }
             table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
+            // SwiftUI rows were built for the old width: rebuild the visible ones.
+            let visible = table.rows(in: table.visibleRect)
+            if visible.length > 0 {
+                table.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<NSMaxRange(visible)),
+                                 columnIndexes: IndexSet(integer: 0))
+            }
         }
     }
 }

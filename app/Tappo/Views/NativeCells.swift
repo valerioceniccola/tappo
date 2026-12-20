@@ -259,7 +259,9 @@ enum NativeBubble {
         // With the 5 pt tail below the run before and the 3 pt row gap:
         // 9 pt between runs, Messages' 8–9.
         let top: CGFloat = showSender ? 1 : 0
-        var y: CGFloat = top + 7
+        // Measured on Messages: 10 pt over the capitals, 9 under the
+        // baseline, so the line sits in the optical middle.
+        var y: CGFloat = top + 6
         if senderText != nil {
             l.sender = NSRect(x: 12, y: y, width: inner, height: senderSize.height)
             y += senderSize.height + 4
@@ -310,7 +312,7 @@ enum NativeBubble {
         // The field draws its text 2 pt in: 10 here is Messages' 12 on screen.
         l.body = NSRect(x: 10, y: y, width: finalInner + 4, height: bodyHeight)
         y += bodyHeight
-        y += l.metaOwnLine ? metaSize.height + 4 : 5
+        y += l.metaOwnLine ? metaSize.height + 5 : 6.5
         let outer = finalInner + 24
         let x = m.fromMe ? width - 16 - outer : 16
         l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
@@ -320,7 +322,7 @@ enum NativeBubble {
         l.forwarded = shift(l.forwarded)
         l.quote = shift(l.quote)
         l.body = l.body.offsetBy(dx: x, dy: 0)
-        let metaY = l.metaOwnLine ? l.body.maxY : l.body.maxY - metaSize.height + 2
+        let metaY = l.metaOwnLine ? l.body.maxY : l.body.maxY - metaSize.height + 1
         l.meta = NSRect(x: l.bubble.maxX - 12 - metaSize.width, y: metaY,
                         width: metaSize.width, height: metaSize.height)
         l.height = l.bubble.maxY
