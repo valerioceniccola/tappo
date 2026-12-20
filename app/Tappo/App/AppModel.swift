@@ -134,7 +134,7 @@ final class AppModel {
                 var ok = 0, failed: [String: Int] = [:]
                 for id in ids {
                     let page = (try? core.messages(chatId: id, beforeTimestamp: nil, limit: 200)) ?? []
-                    for m in page where m.kind == .image || m.kind == .sticker {
+                    for m in page where [.image, .sticker, .voice, .audio].contains(m.kind) {
                         do { _ = try core.downloadMedia(chatId: id, messageId: m.id); ok += 1 }
                         catch { failed["\(error)".prefix(90).description, default: 0] += 1; FileHandle.standardError.write(("[mediafail] \(m.kind) \(error)\n").data(using: .utf8)!) }
                     }

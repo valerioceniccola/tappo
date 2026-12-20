@@ -509,14 +509,21 @@ final class AudioCenter: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         stop()
-        guard let p = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else {
+        // Some Ogg Opus notes open but will not play directly: those get
+        // decoded once to a temporary file the player takes.
+        var player = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+        if player?.prepareToPlay() != true, let decoded = Self.decoded(path) {
+            self.decodedFile = decoded
+            player = try? AVAudioPlayer(contentsOf: decoded)
+            _ = player?.prepareToPlay()
+        }
+        guard let p = player else {
             NSSound.beep()
             return
         }
         p.enableRate = true
         p.rate = rate
         p.delegate = self
-        p.prepareToPlay()
         p.play()
         player = p
         currentId = id
@@ -537,11 +544,31 @@ final class AudioCenter: NSObject, ObservableObject, AVAudioPlayerDelegate {
         rate = rate == 1 ? 1.5 : rate == 1.5 ? 2 : 1
     }
 
+    /// The decoded copy of the note playing, if it needed one.
+    private var decodedFile: URL?
+
+    /// The note as plain PCM in a temporary file.
+    private static func decoded(_ path: String) -> URL? {
+        guard let input = try? AVAudioFile(forReading: URL(fileURLWithPath: path)),
+              let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: AVAudioFrameCount(input.length)),
+              (try? input.read(into: buffer)) != nil else { return nil }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("tappo-voice-\(UUID().uuidString).caf")
+        do {
+            let file = try AVAudioFile(forWriting: out, settings: input.processingFormat.settings)
+            try file.write(from: buffer)
+        } catch {
+            return nil
+        }
+        return out
+    }
+
     func stop() {
         timer?.invalidate()
         timer = nil
         player?.stop()
         player = nil
+        if let decodedFile { try? FileManager.default.removeItem(at: decodedFile) }
+        decodedFile = nil
         currentId = nil
         isPlaying = false
         elapsed = 0
@@ -609,8 +636,11 @@ struct AudioMessageView: View {
                 .frame(height: 22)
                 HStack {
                     Text(timeLabel).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
-                    if fetcher.failed {
-                        Text("Non più disponibile").font(.caption2).foregroundStyle(.secondary)
+                    if fetcher.failure == .expired {
+                        Text("Premi ▶ per riscaricarlo").font(.caption2).foregroundStyle(.secondary)
+                            .help("WhatsApp non ha più il file: lo chiedo al telefono di chi l'ha mandato")
+                    } else if fetcher.failed {
+                        Text("Non disponibile, premi ▶ per riprovare").font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if isCurrent {
