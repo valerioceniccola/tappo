@@ -68,6 +68,15 @@ final class AppModel {
         if let path = UserDefaults.standard.string(forKey: "TappoSnapshot") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.snapshot(to: path) }
         }
+        // `-TappoWindowSnapshot <png>` draws the window to a file, chats and all.
+        if let path = UserDefaults.standard.string(forKey: "TappoWindowSnapshot") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) {
+                guard let view = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })?.contentView,
+                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            }
+        }
         // `-TappoBenchSwitch YES` opens the first 10 chats in turn and logs timings.
         if UserDefaults.standard.bool(forKey: "TappoBenchSwitch") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.benchSwitch(0) }
@@ -86,7 +95,6 @@ final class AppModel {
         guard let id = selectedChatId,
               let messages = try? core?.messages(chatId: id, beforeTimestamp: nil, limit: 14) else { return }
         let isGroup = chats.first { $0.id == id }?.isGroup ?? id.hasSuffix("@g.us")
-        MessageBubble.useFixedWidth(530)
         let view = VStack(spacing: 2) {
             ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
                 MessageBubble(message: m, isGroup: isGroup,
@@ -98,6 +106,7 @@ final class AppModel {
         .frame(width: 760)
         .background(Palette.conversationBackground)
         .environment(self)
+        .environment(\.bubbleMaxWidth, 530)
         .environment(\.colorScheme, .dark)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2

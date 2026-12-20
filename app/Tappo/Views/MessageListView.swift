@@ -1,0 +1,304 @@
+import AppKit
+import SwiftUI
+
+/// The messages of the open chat, in an AppKit table.
+///
+/// SwiftUI rebuilt every bubble from scratch whenever a chat was opened.
+/// Here the table, its scroll view and its cells live on from chat to chat:
+/// opening one swaps the rows, the table asks for the few rows on screen,
+/// and those reuse cells (each hosting a SwiftUI bubble) that already exist.
+struct MessageListView: NSViewRepresentable {
+    let chatId: String
+    let messages: [ChatMessage]
+    let isGroup: Bool
+    let model: AppModel
+    let onReply: (ChatMessage) -> Void
+    /// Called when the top of the loaded messages comes into view.
+    let onNearTop: () -> Void
+    /// Tells whether the end of the chat is on screen.
+    let onBottomChange: (Bool) -> Void
+    /// Incremented by the "go to bottom" button.
+    let scrollToBottomRequest: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let table = NSTableView()
+        table.headerView = nil
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
+        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.rowHeight = 40
+        table.gridStyleMask = []
+        table.focusRingType = .none
+        table.allowsColumnSelection = false
+        let column = NSTableColumn(identifier: .init("message"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = context.coordinator
+        table.delegate = context.coordinator
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            context.coordinator, selector: #selector(Coordinator.scrolled),
+            name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        context.coordinator.table = table
+        context.coordinator.scroll = scroll
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.update(self)
+    }
+
+    // MARK: - Coordinator
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        enum Row: Equatable {
+            case day(String)
+            case message(ChatMessage, showSender: Bool)
+
+            var messageId: String? {
+                if case .message(let m, _) = self { return m.id }
+                return nil
+            }
+        }
+
+        weak var table: NSTableView?
+        weak var scroll: NSScrollView?
+        private var rows: [Row] = []
+        private var chatId: String?
+        private var parent: MessageListView?
+        private var atBottom = true
+        private var scrollRequest = 0
+        private var askedForOlder = false
+
+        func update(_ view: MessageListView) {
+            parent = view
+            guard let table else { return }
+            // Just after switching chat, for one update, the messages are
+            // still the previous chat's: wait for the new ones.
+            if let first = view.messages.first, first.chatId != view.chatId { return }
+            let newRows = Self.rows(for: view.messages)
+            let oldRows = rows
+
+            if view.chatId != chatId {
+                chatId = view.chatId
+                rows = newRows
+                askedForOlder = false
+                table.reloadData()
+                scrollToBottom()
+            } else if newRows == oldRows {
+                // Nothing to do.
+            } else if newRows.map(\.messageId) == oldRows.map(\.messageId) {
+                // Same messages, some changed (status, reactions, media…).
+                rows = newRows
+                let changed = IndexSet(rows.indices.filter { rows[$0] != oldRows[$0] })
+                table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0))
+                table.noteHeightOfRows(withIndexesChanged: changed)
+            } else if let firstOld = oldRows.lazy.compactMap(\.messageId).first,
+                      let index = newRows.firstIndex(where: { $0.messageId == firstOld }), index > 0,
+                      newRows.last?.messageId == oldRows.last?.messageId {
+                // Older messages arrived on top: keep what was on screen in place.
+                keepingPosition { rows = newRows; table.reloadData() }
+                askedForOlder = false
+            } else {
+                let lastWasMine: Bool = {
+                    if case .message(let m, _) = newRows.last { return m.fromMe }
+                    return false
+                }()
+                let follow = atBottom || (lastWasMine && newRows.last?.messageId != oldRows.last?.messageId)
+                rows = newRows
+                if follow {
+                    table.reloadData()
+                    scrollToBottom()
+                } else {
+                    keepingPosition { table.reloadData() }
+                }
+            }
+
+            if view.scrollToBottomRequest != scrollRequest {
+                scrollRequest = view.scrollToBottomRequest
+                scrollToBottom()
+            }
+        }
+
+        /// Day separators between messages, and whether to name the sender.
+        static func rows(for messages: [ChatMessage]) -> [Row] {
+            var rows: [Row] = []
+            rows.reserveCapacity(messages.count + 8)
+            var previous: ChatMessage?
+            for message in messages {
+                let newDay = previous.map { !Self.sameDay($0.timestamp, message.timestamp) } ?? true
+                if newDay { rows.append(.day(Formatters.dayHeader(message.timestamp))) }
+                let showSender = newDay || previous?.senderId != message.senderId
+                rows.append(.message(message, showSender: showSender))
+                previous = message
+            }
+            return rows
+        }
+
+        private static func sameDay(_ a: Int64, _ b: Int64) -> Bool {
+            Calendar.current.isDate(Date(timeIntervalSince1970: TimeInterval(a)),
+                                    inSameDayAs: Date(timeIntervalSince1970: TimeInterval(b)))
+        }
+
+        private func scrollToBottom() {
+            guard let table, let scroll, !rows.isEmpty else { return }
+            table.layoutSubtreeIfNeeded()
+            let clip = scroll.contentView
+            let y = max(table.frame.height - clip.bounds.height + scroll.contentInsets.bottom, -scroll.contentInsets.top)
+            clip.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(clip)
+            setBottom(true)
+        }
+
+        /// Runs `change` and puts the first visible message back where it was.
+        private func keepingPosition(_ change: () -> Void) {
+            guard let table, let scroll else { change(); return }
+            let clip = scroll.contentView
+            let visible = table.rows(in: clip.bounds)
+            var anchor: (id: String, offset: CGFloat)?
+            for row in visible.location..<(visible.location + visible.length) where row < rows.count {
+                if let id = rows[row].messageId {
+                    anchor = (id, table.rect(ofRow: row).minY - clip.bounds.minY)
+                    break
+                }
+            }
+            change()
+            guard let anchor, let row = rows.firstIndex(where: { $0.messageId == anchor.id }) else { return }
+            table.scrollRowToVisible(row)
+            table.layoutSubtreeIfNeeded()
+            clip.scroll(to: NSPoint(x: 0, y: table.rect(ofRow: row).minY - anchor.offset))
+            scroll.reflectScrolledClipView(clip)
+        }
+
+        @objc func scrolled() {
+            guard let table, let scroll else { return }
+            let clip = scroll.contentView.bounds
+            setBottom(clip.maxY >= table.frame.height - 24)
+            if clip.minY < 400 && !askedForOlder && !rows.isEmpty {
+                askedForOlder = true
+                DispatchQueue.main.async { [weak self] in self?.parent?.onNearTop() }
+            }
+        }
+
+        private func setBottom(_ value: Bool) {
+            guard value != atBottom else { return }
+            atBottom = value
+            let parent = parent
+            DispatchQueue.main.async { parent?.onBottomChange(value) }
+        }
+
+        // MARK: Table
+
+        func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            guard row < rows.count, let parent else { return nil }
+            let id = NSUserInterfaceItemIdentifier("cell")
+            let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? HostingCell) ?? {
+                let cell = HostingCell()
+                cell.identifier = id
+                return cell
+            }()
+            cell.show(content(rows[row], parent, width: rowWidth(tableView)))
+            return cell
+        }
+
+        private func rowWidth(_ tableView: NSTableView) -> CGFloat {
+            (tableView.tableColumns.first?.width ?? tableView.bounds.width).rounded()
+        }
+
+        private func content(_ row: Row, _ parent: MessageListView, width: CGFloat) -> AnyView {
+            switch row {
+            case .day(let text):
+                return AnyView(DayHeader(text: text).frame(maxWidth: .infinity))
+            case .message(let message, let showSender):
+                let onReply = parent.onReply
+                return AnyView(
+                    MessageBubble(message: message, isGroup: parent.isGroup, showSender: showSender,
+                                  onReply: { onReply(message) })
+                        .id(message.id)
+                        .environment(\.bubbleMaxWidth, max((width - 32) * 0.7, 120))
+                        .padding(.horizontal, 16)
+                        .frame(width: width)
+                        .environment(parent.model)
+                )
+            }
+        }
+
+        // MARK: Heights
+
+        /// Measured once per row content and width, then remembered: a
+        /// reopened chat is laid out without measuring anything.
+        private static var heights: [String: CGFloat] = [:]
+        private lazy var sizer = NSHostingController(rootView: AnyView(EmptyView()))
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            guard row < rows.count, let parent else { return 40 }
+            let width = rowWidth(tableView)
+            let key: String
+            switch rows[row] {
+            case .day: return 38
+            case .message(let m, let showSender):
+                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))"
+            }
+            if let known = Self.heights[key] { return known }
+            sizer.rootView = content(rows[row], parent, width: width)
+            let size = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+            let height = max(ceil(size.height), 1)
+            if Self.heights.count > 4000 { Self.heights.removeAll(keepingCapacity: true) }
+            Self.heights[key] = height
+            return height
+        }
+
+        func tableViewColumnDidResize(_ notification: Notification) {
+            guard let table, !rows.isEmpty else { return }
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<rows.count))
+        }
+    }
+}
+
+/// A reusable table cell showing one SwiftUI view.
+private final class HostingCell: NSTableCellView {
+    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        host.sizingOptions = []
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        addSubview(host)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ view: AnyView) { host.rootView = view }
+}
+
+struct DayHeader: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Palette.incoming))
+            .padding(.vertical, 8)
+    }
+}

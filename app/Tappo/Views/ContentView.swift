@@ -31,7 +31,6 @@ struct MainView: View {
         } detail: {
             if let id = model.selectedChatId {
                 ConversationView(chatId: id, core: model.core, revision: model.revision(of: id))
-                    .id(id)
             } else {
                 ContentUnavailableView("Nessuna chat aperta", systemImage: "bubble.left.and.bubble.right",
                                        description: Text("Scegli una chat dalla lista."))

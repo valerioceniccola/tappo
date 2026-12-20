@@ -390,15 +390,15 @@ private struct BubbleStack: Layout {
     }
 }
 
-/// About 70% of the conversation's width. Snapshots taken outside a window
-/// (development only) have no container to measure, so they get a fixed one.
+/// About 70% of the conversation's width. The message table passes the
+/// width it lays rows out at, so measuring a row and drawing it agree.
 private struct BubbleWidth: ViewModifier {
     let fromMe: Bool
-    nonisolated(unsafe) static var fixed: CGFloat?
+    @Environment(\.bubbleMaxWidth) private var maxWidth
 
     func body(content: Content) -> some View {
-        if let fixed = Self.fixed {
-            content.frame(maxWidth: fixed, alignment: fromMe ? .trailing : .leading)
+        if let maxWidth {
+            content.frame(maxWidth: maxWidth, alignment: fromMe ? .trailing : .leading)
         } else {
             content.containerRelativeFrame(.horizontal, alignment: fromMe ? .trailing : .leading) { width, _ in
                 width * 0.7
@@ -407,8 +407,8 @@ private struct BubbleWidth: ViewModifier {
     }
 }
 
-extension MessageBubble {
-    static func useFixedWidth(_ width: CGFloat) { BubbleWidth.fixed = width }
+extension EnvironmentValues {
+    @Entry var bubbleMaxWidth: CGFloat? = nil
 }
 
 /// Selectable text costs a text layout manager per message, a good part of
