@@ -125,7 +125,7 @@ struct MessageBubble: View {
             if inlineMeta {
                 // Time and ticks sit on the last line of the text when they fit:
                 // an invisible copy of them reserves the room at the end.
-                (Text(verbatim: message.text ?? "").font(.system(size: textSize))
+                (Text(MessageFormatter.format(message.text ?? "")).font(.system(size: textSize))
                     + Text(verbatim: "  " + metaPlaceholder).font(.caption2).foregroundColor(.clear))
                     .overlay(alignment: .bottomTrailing) { meta.offset(y: 2) }
             } else {
@@ -191,7 +191,7 @@ struct MessageBubble: View {
                 .font(.system(size: textSize).italic())
                 .foregroundStyle(.secondary)
         } else if message.kind == .text {
-            Text(verbatim: message.text ?? "")
+            Text(MessageFormatter.format(message.text ?? ""))
                 .font(.system(size: textSize))
         } else if let info = message.media {
             VStack(alignment: .leading, spacing: 4) {
@@ -204,7 +204,7 @@ struct MessageBubble: View {
                     FileMediaView(message: message, info: info)
                 }
                 if let caption = message.text, message.kind == .image || message.kind == .video {
-                    Text(verbatim: caption).font(.system(size: textSize))
+                    Text(MessageFormatter.format(caption)).font(.system(size: textSize))
                 }
             }
         } else {

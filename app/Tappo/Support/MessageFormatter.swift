@@ -1,0 +1,69 @@
+import Foundation
+import SwiftUI
+
+/// WhatsApp text formatting (*bold*, _italic_, ~strike~, `code`, ```block```,
+/// "> " quotes) and clickable links, as an AttributedString for `Text`.
+enum MessageFormatter {
+    private static let cache = NSCache<NSString, Box>()
+    private final class Box { let value: AttributedString; init(_ v: AttributedString) { value = v } }
+
+    private static let rules: [(NSRegularExpression, InlinePresentationIntent)] = [
+        (try! NSRegularExpression(pattern: "```([\\s\\S]+?)```"), .code),
+        (try! NSRegularExpression(pattern: "(?<![\\w`])`(?=\\S)([^`\\n]+?)(?<=\\S)`(?![\\w`])"), .code),
+        (try! NSRegularExpression(pattern: "(?<![\\w*])\\*(?=\\S)([^*\\n]+?)(?<=\\S)\\*(?![\\w*])"), .stronglyEmphasized),
+        (try! NSRegularExpression(pattern: "(?<![\\w_])_(?=\\S)([^_\\n]+?)(?<=\\S)_(?![\\w_])"), .emphasized),
+        (try! NSRegularExpression(pattern: "(?<![\\w~])~(?=\\S)([^~\\n]+?)(?<=\\S)~(?![\\w~])"), .strikethrough),
+    ]
+
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    static func format(_ text: String) -> AttributedString {
+        if let hit = cache.object(forKey: text as NSString) { return hit.value }
+        var result = AttributedString(text)
+        // Links first, on the raw text, so markers inside URLs stay untouched.
+        var linkRanges: [NSRange] = []
+        if let detector = linkDetector {
+            let ns = text as NSString
+            for match in detector.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                linkRanges.append(match.range)
+                if let url = match.url, let r = Range(match.range, in: result) {
+                    result[r].link = url
+                    result[r].underlineStyle = .single
+                }
+            }
+        }
+        for (regex, intent) in rules {
+            let plain = String(result.characters)
+            let ns = plain as NSString
+            let matches = regex.matches(in: plain, range: NSRange(location: 0, length: ns.length))
+            // From the end, so earlier ranges stay valid while markers go away.
+            for match in matches.reversed() {
+                let whole = match.range, inner = match.range(at: 1)
+                if linkRanges.contains(where: { NSIntersectionRange($0, whole).length > 0 }) && intent != .code { continue }
+                guard let innerRange = Range(inner, in: result) else { continue }
+                // Nothing is formatted inside code.
+                if intent != .code,
+                   result[innerRange].runs.contains(where: { $0.inlinePresentationIntent?.contains(.code) == true }) { continue }
+                let current = result[innerRange].inlinePresentationIntent ?? []
+                result[innerRange].inlinePresentationIntent = current.union(intent)
+                let markerLen = inner.location - whole.location
+                let tail = NSRange(location: inner.location + inner.length, length: markerLen)
+                let head = NSRange(location: whole.location, length: markerLen)
+                if let t = Range(tail, in: result) { result.removeSubrange(t) }
+                if let h = Range(head, in: result) { result.removeSubrange(h) }
+            }
+        }
+        // "> quote" lines read as quotes.
+        let plain = String(result.characters)
+        var offset = 0
+        for line in plain.split(separator: "\n", omittingEmptySubsequences: false) {
+            let length = (String(line) as NSString).length
+            if line.hasPrefix("> "), let r = Range(NSRange(location: offset, length: length), in: result) {
+                result[r].foregroundColor = .secondary
+            }
+            offset += length + 1
+        }
+        cache.setObject(Box(result), forKey: text as NSString)
+        return result
+    }
+}
