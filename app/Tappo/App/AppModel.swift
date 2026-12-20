@@ -10,6 +10,18 @@ enum ChatFilter: String, CaseIterable, Identifiable {
     case archived = "Archiviate"
 
     var id: String { rawValue }
+
+    /// As in Messages' filter menu: "Chat" for everything.
+    var title: String { self == .all ? "Chat" : rawValue }
+
+    var symbol: String {
+        switch self {
+        case .all: "bubble.left.and.bubble.right"
+        case .unread: "message.badge"
+        case .groups: "person.3"
+        case .archived: "archivebox"
+        }
+    }
 }
 
 /// App-wide state. Everything heavy (messages, history) stays in the Rust

@@ -83,8 +83,6 @@ struct ConversationView: View {
         let chat = model.selectedChat
         withEditing(stack)
         .modifier(HiddenTitle(title: chat?.title ?? ""))
-        .toolbarBackground(Palette.incoming, for: .windowToolbar)
-        .toolbarBackground(.visible, for: .windowToolbar)
         .task(id: "\(chatId)|\(model.pendingJump?.messageId ?? "")") {
             guard let target = model.pendingJump, target.chatId == chatId else { return }
             model.pendingJump = nil

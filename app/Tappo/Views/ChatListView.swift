@@ -10,13 +10,18 @@ struct ChatListView: View {
         #endif
         @Bindable var model = model
         VStack(spacing: 0) {
-            Picker("Filtro", selection: $model.filter) {
-                ForEach(ChatFilter.allCases) { Text($0.rawValue).tag($0) }
+            // Like Messages: the active filter's name over the list.
+            if model.filter != .all {
+                HStack {
+                    Text(model.filter.title).font(.headline)
+                    Spacer()
+                    Button("Mostra tutte") { model.filter = .all }
+                        .buttonStyle(.link)
+                        .font(.callout)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
 
             StatusBanner()
 

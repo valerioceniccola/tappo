@@ -29,10 +29,29 @@ struct MainView: View {
             ChatListView()
                 .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
                 .toolbar {
+                    // Messages' filter button: a menu with the views of the
+                    // list, and the starred messages.
                     ToolbarItem {
-                        Button { model.showingStarred = true } label: { Image(systemName: "star") }
-                            .help("Messaggi importanti")
-                            .accessibilityLabel("Messaggi importanti")
+                        Menu {
+                            Picker("Mostra", selection: $model.filter) {
+                                ForEach(ChatFilter.allCases) { filter in
+                                    Label(filter.title, systemImage: filter.symbol).tag(filter)
+                                }
+                            }
+                            .pickerStyle(.inline)
+                            Divider()
+                            Button { model.showingStarred = true } label: {
+                                Label("Messaggi importanti", systemImage: "star")
+                            }
+                        } label: {
+                            Image(systemName: model.filter == .all
+                                  ? "line.3.horizontal.decrease"
+                                  : "line.3.horizontal.decrease.circle.fill")
+                                .foregroundStyle(model.filter == .all ? Color.primary : Color.accentColor)
+                        }
+                        .menuIndicator(.hidden)
+                        .help("Filtra le chat")
+                        .accessibilityLabel("Filtra le chat")
                     }
                 }
         } detail: {
