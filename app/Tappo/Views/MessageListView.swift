@@ -363,6 +363,9 @@ struct MessageListView: NSViewRepresentable {
         }
 
         @objc func scrolled() {
+            // Cells moved under a still mouse get no "exited": drop the
+            // buttons of the one no longer under it.
+            NativeTextCell.recheckHover()
             guard let table, let scroll else { return }
             let clip = scroll.contentView.bounds
             setBottom(clip.maxY >= table.frame.height - 24)

@@ -210,7 +210,7 @@ enum NativeBubble {
         var metaOwnLine = false
     }
 
-    static let hoverWidth: CGFloat = 88
+    static let hoverWidth: CGFloat = 60
 
     /// Layouts already computed, so a reopened chat (and the cell after its
     /// height) measures no text again.
@@ -459,8 +459,18 @@ final class NativeTextCell: NSTableCellView {
         tracking = area
     }
 
+    /// The one bubble showing its buttons: at most one at a time.
+    private static weak var hovered: NativeTextCell?
+
+    static func recheckHover() {
+        guard let cell = hovered, !cell.pickerOpen, !cell.isMouseInside else { return }
+        cell.removeActions()
+    }
+
     override func mouseEntered(with event: NSEvent) {
+        if let other = Self.hovered, other !== self, !other.pickerOpen { other.removeActions() }
         guard actions == nil, let m = message, let c = context else { return }
+        Self.hovered = self
         let l = NativeBubble.layout(m, showSender: showSender, isGroup: c.isGroup, width: bounds.width)
         let view = NSHostingView(rootView: HoverActionsView(message: m, model: c.model, onReply: c.onReply) { [weak self] open in
             self?.pickerOpen = open
@@ -485,6 +495,7 @@ final class NativeTextCell: NSTableCellView {
     }
 
     private func removeActions() {
+        if Self.hovered === self { Self.hovered = nil }
         actions?.removeFromSuperview()
         actions = nil
         pickerOpen = false
@@ -730,7 +741,8 @@ struct HoverActionsView: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if message.fromMe { forward; reply; react } else { react; reply; forward }
+            // Forward stays in the right-click menu.
+            if message.fromMe { reply; react } else { react; reply }
         }
 
         .frame(width: NativeBubble.hoverWidth, alignment: message.fromMe ? .trailing : .leading)

@@ -101,7 +101,7 @@ struct MessageBubble: View {
             Color.clear.frame(width: 88, height: 1)
             if (hovering || pickerShown || previewHover) && !message.deleted {
                 HStack(spacing: 4) {
-                    if message.fromMe { forwardButton; replyButton; reactButton } else { reactButton; replyButton; forwardButton }
+                    if message.fromMe { replyButton; reactButton } else { reactButton; replyButton }
                 }
                 .transition(.opacity)
             }
