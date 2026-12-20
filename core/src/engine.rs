@@ -174,6 +174,20 @@ impl TappoCore {
         Ok(path.to_string_lossy().into_owned())
     }
 
+    /// Tells the sender we listened to their voice note (as privacy allows).
+    pub fn mark_played(&self, chat_id: String, message_id: String) {
+        let Ok(chat) = chat_id.parse::<Jid>() else { return };
+        let Some(client) = self.inner.client.lock().unwrap().clone() else { return };
+        let origin = self.inner.store.lock().unwrap().message_origin(&chat_id, &message_id).ok().flatten();
+        let Some((false, sender)) = origin else { return };
+        self.rt.spawn(async move {
+            let sender = if chat.is_group() { sender.parse::<Jid>().ok() } else { None };
+            if let Err(e) = client.mark_as_played(&chat, sender.as_ref(), &[message_id.as_str()]).await {
+                log(&format!("played receipt failed: {e}"));
+            }
+        });
+    }
+
     /// How much room downloaded media may take and how long it stays.
     pub fn set_media_cache_policy(&self, max_bytes: u64, max_age_secs: u64) {
         self.inner.media.set_policy(max_bytes, max_age_secs);

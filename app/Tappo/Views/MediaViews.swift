@@ -193,7 +193,7 @@ struct VisualMediaView: View {
     }
 }
 
-/// A row for documents and audio files: icon, name, size; click to open.
+/// A row for documents: icon, name, size; opens in its app on click.
 struct FileMediaView: View {
     @Environment(AppModel.self) private var model
     let message: ChatMessage
@@ -373,6 +373,223 @@ enum MediaActions {
             NSWorkspace.shared.activateFileViewerSelecting([target])
         } catch {
             NSSound.beep()
+        }
+    }
+}
+
+/// Plays one voice note or audio file at a time, inside the app.
+@MainActor
+final class AudioCenter: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    static let shared = AudioCenter()
+
+    @Published private(set) var currentId: String?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var elapsed: TimeInterval = 0
+    @Published private(set) var duration: TimeInterval = 0
+    /// Playback speed, remembered across notes and launches.
+    @Published var rate: Float = UserDefaults.standard.object(forKey: "audio.rate") as? Float ?? 1 {
+        didSet {
+            player?.rate = rate
+            UserDefaults.standard.set(rate, forKey: "audio.rate")
+        }
+    }
+    /// The message whose audio just ended, to move on to the next voice note.
+    @Published private(set) var finishedId: String?
+
+    private var player: AVAudioPlayer?
+    private var timer: Timer?
+
+    func toggle(id: String, path: String) {
+        if currentId == id, let player {
+            if player.isPlaying { player.pause() } else { player.play() }
+            isPlaying = player.isPlaying
+            return
+        }
+        stop()
+        guard let p = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path)) else {
+            NSSound.beep()
+            return
+        }
+        p.enableRate = true
+        p.rate = rate
+        p.delegate = self
+        p.prepareToPlay()
+        p.play()
+        player = p
+        currentId = id
+        duration = p.duration
+        isPlaying = true
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+    }
+
+    func seek(to fraction: Double) {
+        guard let player else { return }
+        player.currentTime = max(0, min(1, fraction)) * player.duration
+        tick()
+    }
+
+    func cycleRate() {
+        rate = rate == 1 ? 1.5 : rate == 1.5 ? 2 : 1
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        player?.stop()
+        player = nil
+        currentId = nil
+        isPlaying = false
+        elapsed = 0
+    }
+
+    private func tick() {
+        elapsed = player?.currentTime ?? 0
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            let id = self.currentId
+            self.stop()
+            self.finishedId = id
+        }
+    }
+}
+
+/// A voice note (or audio file) with an inline player: play/pause,
+/// waveform or progress bar you can click to seek, time, speed.
+struct AudioMessageView: View {
+    @Environment(AppModel.self) private var model
+    let message: ChatMessage
+    let info: MediaInfo
+
+    @StateObject private var fetcher = MediaFetcher()
+    @ObservedObject private var center = AudioCenter.shared
+
+    private var isCurrent: Bool { center.currentId == message.id }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: play) {
+                ZStack {
+                    if fetcher.loading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: isCurrent && center.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 15))
+                            .offset(x: isCurrent && center.isPlaying ? 0 : 1.5)
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Palette.accent.opacity(0.22)))
+                .foregroundStyle(Palette.accent)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isCurrent && center.isPlaying ? "Pausa" : "Riproduci")
+
+            VStack(alignment: .leading, spacing: 3) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        waveform
+                        // Scrubber dot.
+                        Circle()
+                            .fill(Palette.accent)
+                            .frame(width: 10, height: 10)
+                            .offset(x: geo.size.width * progress - 5)
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                        if isCurrent { center.seek(to: value.location.x / geo.size.width) }
+                    })
+                }
+                .frame(height: 22)
+                HStack {
+                    Text(timeLabel).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                    if fetcher.failed {
+                        Text("Non più disponibile").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if isCurrent {
+                        Button(rateLabel) { center.cycleRate() }
+                            .buttonStyle(.plain)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .background(Capsule().fill(Color.secondary.opacity(0.25)))
+                    }
+                }
+            }
+            if message.kind == .voice {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 12))
+                    .foregroundStyle(message.fromMe ? Color.secondary : Palette.accent)
+            }
+        }
+        .frame(width: 240)
+        .padding(.vertical, 2)
+    }
+
+    private var progress: Double {
+        guard isCurrent, center.duration > 0 else { return 0 }
+        return center.elapsed / center.duration
+    }
+
+    @ViewBuilder
+    private var waveform: some View {
+        if let samples = info.waveform, !samples.isEmpty {
+            HStack(alignment: .center, spacing: 1.5) {
+                ForEach(Array(samples.enumerated()), id: \.offset) { index, value in
+                    let played = Double(index) / Double(samples.count) < progress
+                    Capsule()
+                        .fill(played ? Palette.accent : Color.secondary.opacity(0.55))
+                        .frame(height: max(3, 22 * CGFloat(min(value, 100)) / 100))
+                }
+            }
+        } else {
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.35)).frame(height: 3)
+                GeometryReader { geo in
+                    Capsule().fill(Palette.accent).frame(width: geo.size.width * progress, height: 3)
+                }
+                .frame(height: 3)
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private var timeLabel: String {
+        if isCurrent { return VisualMediaView.duration(UInt32(center.elapsed)) }
+        return VisualMediaView.duration(info.durationSecs)
+    }
+
+    private var rateLabel: String {
+        center.rate == 1 ? "1×" : center.rate == 1.5 ? "1,5×" : "2×"
+    }
+
+    private func play() {
+        Task {
+            guard let path = await fetcher.fetch(model, message) else { return }
+            let wasStarted = isCurrent
+            center.toggle(id: message.id, path: path)
+            if !wasStarted && !message.fromMe {
+                let core = model.core
+                let chatId = message.chatId, id = message.id
+                DispatchQueue.global(qos: .utility).async { core?.markPlayed(chatId: chatId, messageId: id) }
+            }
+        }
+    }
+
+    /// Starts this voice note (used to move on from the previous one).
+    static func autoplay(_ model: AppModel, _ message: ChatMessage) {
+        guard let core = model.core else { return }
+        let chatId = message.chatId, id = message.id, fromMe = message.fromMe
+        Task {
+            let path = await Task.detached { try? core.downloadMedia(chatId: chatId, messageId: id) }.value
+            guard let path else { return }
+            AudioCenter.shared.toggle(id: id, path: path)
+            if !fromMe {
+                DispatchQueue.global(qos: .utility).async { core.markPlayed(chatId: chatId, messageId: id) }
+            }
         }
     }
 }

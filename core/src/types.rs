@@ -62,6 +62,8 @@ pub struct MediaInfo {
     /// A video WhatsApp plays as a looping, silent GIF.
     pub is_gif: bool,
     pub is_animated_sticker: bool,
+    /// Voice notes: 64 loudness samples (0–100) for the waveform.
+    pub waveform: Option<Vec<u8>>,
     /// The downloaded file, while it is in the media cache.
     pub cached_path: Option<String>,
 }

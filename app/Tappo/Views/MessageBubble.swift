@@ -198,6 +198,8 @@ struct MessageBubble: View {
                 switch message.kind {
                 case .image, .video, .sticker:
                     VisualMediaView(message: message, info: info)
+                case .voice, .audio:
+                    AudioMessageView(message: message, info: info)
                 default:
                     FileMediaView(message: message, info: info)
                 }

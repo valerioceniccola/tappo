@@ -221,6 +221,7 @@ pub fn details(message: &wa::Message) -> (Option<MediaInfo>, Option<LinkPreview>
         })
     } else if let Some(a) = m.audio_message.as_option() {
         Some(MediaInfo {
+            waveform: non_empty(&a.waveform),
             duration_secs: a.seconds.unwrap_or(0),
             mimetype: a.mimetype.clone(),
             file_size: a.file_length.unwrap_or(0),

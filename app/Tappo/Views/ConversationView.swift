@@ -57,6 +57,12 @@ struct ConversationView: View {
             composerFocused = true
         }
         .onChange(of: model.revision(of: chatId)) { reload() }
+        // Like WhatsApp: when a voice note ends, the next one in a row starts.
+        .onReceive(AudioCenter.shared.$finishedId) { finished in
+            guard let finished, let index = messages.firstIndex(where: { $0.id == finished }),
+                  index + 1 < messages.count, messages[index + 1].kind == .voice else { return }
+            AudioMessageView.autoplay(model, messages[index + 1])
+        }
         .onDisappear { model.replyingTo = nil }
     }
 
