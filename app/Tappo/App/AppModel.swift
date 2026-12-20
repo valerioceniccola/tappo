@@ -31,6 +31,10 @@ final class AppModel {
     }
     var syncProgress: UInt32?
     var replyingTo: ChatMessage?
+    /// Our message being edited in the composer.
+    var editing: ChatMessage?
+    /// A message waiting for "Elimina per tutti / per me".
+    var deleting: ChatMessage?
     /// The message whose "forward to…" sheet is open.
     var forwarding: ChatMessage?
     var startupError: String?
@@ -63,6 +67,16 @@ final class AppModel {
         #if DEBUG
         // Development aid: `-TappoOpenChat <id>` opens a chat at launch.
         if let id = UserDefaults.standard.string(forKey: "TappoOpenChat") { selectedChatId = id }
+        #if DEBUG
+        // `-TappoPrepare <file>` logs what would be sent for a file (nothing is sent).
+        if let path = UserDefaults.standard.string(forKey: "TappoPrepare") {
+            Task.detached {
+                let m = await Attachments.prepare(URL(fileURLWithPath: path), caption: "x")
+                let size = m.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
+                FileHandle.standardError.write("[prepare] \(m.map { "\($0.kind) \($0.mimetype) \($0.width)x\($0.height) \($0.seconds)s thumb \($0.thumbnailJpeg?.count ?? 0) B, file \(size) B, name \($0.fileName ?? "-")" } ?? "nil")\n".data(using: .utf8)!)
+            }
+        }
+        #endif
         // `-TappoSnapshot <png>` renders the open chat's last bubbles to a file
         // (works with the screen locked, where screenshots don't).
         if let path = UserDefaults.standard.string(forKey: "TappoSnapshot") {
@@ -179,6 +193,45 @@ final class AppModel {
             replyingTo = nil
         } catch {
             NSSound.beep()
+        }
+    }
+
+    func edit(_ message: ChatMessage, to text: String) {
+        do {
+            try core?.editMessage(chatId: message.chatId, messageId: message.id, text: text)
+        } catch {
+            NSSound.beep()
+        }
+        editing = nil
+    }
+
+    func delete(_ message: ChatMessage, forEveryone: Bool) {
+        do {
+            try core?.deleteMessage(chatId: message.chatId, messageId: message.id, forEveryone: forEveryone)
+        } catch {
+            NSSound.beep()
+        }
+    }
+
+    /// Sends files in order; the caption goes with the first one, as in WhatsApp.
+    func send(files: [URL], caption: String, in chatId: String) {
+        let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
+        replyingTo = nil
+        let core = core
+        let caption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task.detached(priority: .userInitiated) {
+            for (i, url) in files.enumerated() {
+                let text = i == 0 && !caption.isEmpty ? caption : nil
+                guard let media = await Attachments.prepare(url, caption: text) else {
+                    await MainActor.run { NSSound.beep() }
+                    continue
+                }
+                do {
+                    try core?.sendMedia(chatId: chatId, media: media, replyToId: i == 0 ? reply : nil)
+                } catch {
+                    await MainActor.run { NSSound.beep() }
+                }
+            }
         }
     }
 

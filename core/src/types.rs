@@ -231,3 +231,19 @@ pub enum PinChoice {
     Month,
     Unpin,
 }
+
+/// A file to send. The app prepares it (JPEG for photos, a thumbnail,
+/// the size); the core encrypts, uploads and sends it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OutgoingMedia {
+    pub path: String,
+    /// Image, Video or Document.
+    pub kind: MessageKind,
+    pub mimetype: String,
+    pub file_name: Option<String>,
+    pub caption: Option<String>,
+    pub thumbnail_jpeg: Option<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub seconds: u32,
+}

@@ -67,8 +67,19 @@ struct MessageBubble: View {
                         NSPasteboard.general.setString(text, forType: .string)
                     }
                 }
+                if canEdit {
+                    Button("Modifica") { model.editing = message }
+                }
+                Divider()
+                Button("Elimina…", role: .destructive) { model.deleting = message }
             }
         }
+    }
+
+    /// WhatsApp allows editing our text messages for 15 minutes.
+    private var canEdit: Bool {
+        message.fromMe && message.kind == .text && message.status != .pending && message.status != .failed
+            && Date().timeIntervalSince1970 - TimeInterval(message.timestamp) < 15 * 60
     }
 
     /// React, reply and forward, beside the bubble on the empty side. Built

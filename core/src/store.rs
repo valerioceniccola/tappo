@@ -370,6 +370,20 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Removes a message from this Mac only ("Elimina per me").
+    pub fn remove_message(&self, chat_id: &str, id: &str) -> rusqlite::Result<()> {
+        self.conn.execute("DELETE FROM messages WHERE chat_id = ?1 AND id = ?2", params![chat_id, id])?;
+        self.conn.execute("DELETE FROM reactions WHERE chat_id = ?1 AND message_id = ?2", params![chat_id, id])?;
+        self.conn.execute("DELETE FROM pins WHERE chat_id = ?1 AND message_id = ?2", params![chat_id, id])?;
+        self.refresh_preview(chat_id)?;
+        Ok(())
+    }
+
+    pub fn set_raw(&self, chat_id: &str, id: &str, raw: &[u8]) -> rusqlite::Result<()> {
+        self.conn.execute("UPDATE messages SET raw = ?3 WHERE chat_id = ?1 AND id = ?2", params![chat_id, id, raw])?;
+        Ok(())
+    }
+
     pub fn delete_message(&self, chat_id: &str, id: &str) -> rusqlite::Result<bool> {
         let n = self.conn.execute(
             "UPDATE messages SET text = NULL, raw = NULL, deleted = 1 WHERE chat_id = ?1 AND id = ?2",

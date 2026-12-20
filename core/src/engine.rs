@@ -424,6 +424,208 @@ impl TappoCore {
         Ok(())
     }
 
+    /// Edits one of our text messages for everyone. Shown at once, then sent.
+    pub fn edit_message(&self, chat_id: String, message_id: String, text: String) -> Result<(), CoreError> {
+        let text = text.trim_end().to_string();
+        if text.is_empty() {
+            return Ok(());
+        }
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        {
+            let store = self.inner.store.lock().unwrap();
+            match store.message_origin(&chat_id, &message_id)? {
+                Some((true, _)) => {}
+                _ => return Ok(()),
+            }
+            store.edit_message(&chat_id, &message_id, MessageKind::Text, Some(&text))?;
+        }
+        self.inner.notify_chat(&chat_id);
+        self.rt.spawn(async move {
+            let edit = client.edit_message_raw(jid, message_id, wa::Message::text(text), Default::default());
+            if let Err(e) = edit.await {
+                log(&format!("edit failed: {e}"));
+            }
+        });
+        Ok(())
+    }
+
+    /// Deletes a message: for everyone (ours only) or from this Mac only.
+    pub fn delete_message(&self, chat_id: String, message_id: String, for_everyone: bool) -> Result<(), CoreError> {
+        if !for_everyone {
+            self.inner.store.lock().unwrap().remove_message(&chat_id, &message_id)?;
+            self.inner.notify_chat(&chat_id);
+            return Ok(());
+        }
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        {
+            let store = self.inner.store.lock().unwrap();
+            match store.message_origin(&chat_id, &message_id)? {
+                Some((true, _)) => {}
+                _ => return Ok(()),
+            }
+            store.delete_message(&chat_id, &message_id)?;
+        }
+        self.inner.notify_chat(&chat_id);
+        self.rt.spawn(async move {
+            let revoke = client.revoke_message_raw(jid, message_id, whatsapp_rust::RevokeType::Sender);
+            if let Err(e) = revoke.await {
+                log(&format!("revoke failed: {e}"));
+            }
+        });
+        Ok(())
+    }
+
+    /// Sends a photo, video or document. Shown at once from the local file;
+    /// encrypted, uploaded and sent in the background.
+    pub fn send_media(&self, chat_id: String, media: OutgoingMedia, reply_to_id: Option<String>) -> Result<(), CoreError> {
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        let data = std::fs::read(&media.path).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let caption = media.caption.clone().map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+
+        let (context, reply_preview) = {
+            let store = self.inner.store.lock().unwrap();
+            let quoted = reply_to_id
+                .as_deref()
+                .and_then(|id| store.raw_message(&chat_id, id).ok().flatten())
+                .and_then(|(raw, sender)| Some((protobuf_codec::message_decode(&raw).ok()?, sender)));
+            match (&reply_to_id, quoted) {
+                (Some(id), Some((quoted, sender))) => {
+                    let preview = match convert::parse(&quoted) {
+                        Parsed::Content(c) => Some(convert::preview_text(c.kind, c.text.as_deref())),
+                        _ => None,
+                    };
+                    (Some(whatsapp_rust::wacore::proto_helpers::build_quote_context(id.clone(), sender, &quoted)), preview)
+                }
+                _ => (None, None),
+            }
+        };
+
+        let kind = match media.kind {
+            MessageKind::Image | MessageKind::Video => media.kind,
+            _ => MessageKind::Document,
+        };
+        let ext = media::extension(Some(&media.mimetype), media.file_name.as_deref());
+        let caption_text = caption.clone();
+        let len = data.len() as u64;
+        // The message as it will be sent, minus the upload fields.
+        let build = move |up: Option<&whatsapp_rust::upload::UploadResponse>| -> wa::Message {
+            let mut m = wa::Message::default();
+            let ctx = || match &context {
+                Some(c) => whatsapp_rust::waproto::protobuf::MessageField::some(c.clone()),
+                None => whatsapp_rust::waproto::protobuf::MessageField::none(),
+            };
+            macro_rules! fill {
+                ($x:ident) => {
+                    $x.mimetype = Some(media.mimetype.clone());
+                    $x.caption = caption.clone();
+                    $x.jpeg_thumbnail = media.thumbnail_jpeg.clone();
+                    $x.file_length = Some(len);
+                    $x.context_info = ctx();
+                    if let Some(up) = up {
+                        $x.url = Some(up.url.clone());
+                        $x.direct_path = Some(up.direct_path.clone());
+                        $x.media_key = Some(up.media_key.to_vec());
+                        $x.file_enc_sha256 = Some(up.file_enc_sha256.to_vec());
+                        $x.file_sha256 = Some(up.file_sha256.to_vec());
+                        $x.media_key_timestamp = Some(up.media_key_timestamp);
+                    }
+                };
+            }
+            match kind {
+                MessageKind::Image => {
+                    let mut x = wa::message::ImageMessage::default();
+                    fill!(x);
+                    x.width = Some(media.width);
+                    x.height = Some(media.height);
+                    m.image_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+                }
+                MessageKind::Video => {
+                    let mut x = wa::message::VideoMessage::default();
+                    fill!(x);
+                    x.width = Some(media.width);
+                    x.height = Some(media.height);
+                    x.seconds = Some(media.seconds);
+                    if let Some(up) = up {
+                        x.streaming_sidecar = up.streaming_sidecar.clone();
+                    }
+                    m.video_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+                }
+                _ => {
+                    let mut x = wa::message::DocumentMessage::default();
+                    fill!(x);
+                    x.file_name = media.file_name.clone();
+                    x.title = media.file_name.clone();
+                    m.document_message = whatsapp_rust::waproto::protobuf::MessageField::some(x);
+                }
+            }
+            m
+        };
+
+        let temp_id = format!("tappo-{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos());
+        let own = client.pn().map(|j| j.to_non_ad_string()).unwrap_or_default();
+        {
+            let store = self.inner.store.lock().unwrap();
+            store.insert_message(
+                &NewMessage {
+                    chat_id: chat_id.clone(),
+                    id: temp_id.clone(),
+                    sender_id: own,
+                    from_me: true,
+                    timestamp: now(),
+                    kind,
+                    text: caption_text,
+                    status: MessageStatus::Pending,
+                    reply_to_id: reply_to_id.filter(|_| reply_preview.is_some()),
+                    reply_preview,
+                    raw: Some(protobuf_codec::message_to_vec(&build(None))),
+                    ..Default::default()
+                },
+                false,
+            )?;
+        }
+        // The bubble shows the local copy right away (it is in the cache).
+        let temp_path = self.inner.media.path_for(&chat_id, &temp_id, &ext);
+        let _ = self.inner.media.store(&temp_path, &data);
+        self.inner.notify_chat(&chat_id);
+
+        let media_type = match kind {
+            MessageKind::Image => whatsapp_rust::download::MediaType::Image,
+            MessageKind::Video => whatsapp_rust::download::MediaType::Video,
+            _ => whatsapp_rust::download::MediaType::Document,
+        };
+        let inner = self.inner.clone();
+        self.rt.spawn(async move {
+            let result = match client.upload(data, media_type, Default::default()).await {
+                Ok(up) => {
+                    let message = build(Some(&up));
+                    let raw = protobuf_codec::message_to_vec(&message);
+                    client.send_message(jid, message).await.map(|sent| (sent, raw)).map_err(|e| e.to_string())
+                }
+                Err(e) => Err(e.to_string()),
+            };
+            {
+                let store = inner.store.lock().unwrap();
+                match result {
+                    Ok((sent, raw)) => {
+                        let id = sent.message_id.to_string();
+                        let _ = store.confirm_sent(&chat_id, &temp_id, &id);
+                        let _ = store.set_raw(&chat_id, &id, &raw);
+                        let _ = std::fs::rename(&temp_path, inner.media.path_for(&chat_id, &id, &ext));
+                    }
+                    Err(e) => {
+                        log(&format!("media send failed: {e}"));
+                        let _ = store.set_status(&chat_id, &temp_id, MessageStatus::Failed);
+                    }
+                }
+            }
+            inner.notify_chat(&chat_id);
+        });
+        Ok(())
+    }
+
     /// A group's members, named as in the chat list ("Tu" for us), named
     /// ones first. Blocks on the network the first time: background thread.
     pub fn group_members(&self, chat_id: String) -> Result<Vec<String>, CoreError> {

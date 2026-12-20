@@ -26,6 +26,8 @@ struct ConversationView: View {
     @State private var pinIndex = 0
     @State private var reveal: (id: String, count: Int)?
     @State private var members: String?
+    @State private var attachments: [URL] = []
+    @State private var pasteMonitor: Any?
 
     /// The view lives on from chat to chat (so does its message table): a
     /// new chat replaces the state instead of rebuilding everything.
@@ -45,7 +47,54 @@ struct ConversationView: View {
 
     var body: some View {
         let chat = model.selectedChat
-        VStack(spacing: 0) {
+        withEditing(stack)
+        .navigationTitle(chat?.title ?? "")
+        // Always a subtitle, so the header keeps its height from chat to chat.
+        .navigationSubtitle(subtitle(chat))
+        .toolbarBackground(Palette.incoming, for: .windowToolbar)
+        .toolbarBackground(.visible, for: .windowToolbar)
+        .onAppear {
+            loadExtras()
+            if messages.count < 15 { askPhone() }
+            composerFocused = true
+        }
+        .onChange(of: chatId) {
+            // Another chat in the same view: start over with its first page.
+            messages = Self.firstPage(chatId, core: model.core, revision: model.revision(of: chatId))
+            hasOlder = messages.count >= 25
+            atBottom = true
+            unseen = 0
+            askedPhone = false
+            phoneGaveUp = false
+            draft = ""
+            model.replyingTo = nil
+            pinIndex = 0
+            members = nil
+            attachments = []
+            loadExtras()
+            if messages.count < 15 { askPhone() }
+            composerFocused = true
+        }
+        // Members need the connection, which may come after the chat opens.
+        .onChange(of: model.connection) {
+            if model.connection == .connected && members == nil { loadExtras() }
+        }
+        .onChange(of: model.revision(of: chatId)) {
+            reload()
+            pinned = (try? model.core?.pinnedMessages(chatId: chatId)) ?? []
+        }
+        // Like WhatsApp: when a voice note ends, the next one in a row starts.
+        .onReceive(AudioCenter.shared.$finishedId) { finished in
+            guard let finished, let index = messages.firstIndex(where: { $0.id == finished }),
+                  index + 1 < messages.count, messages[index + 1].kind == .voice else { return }
+            AudioMessageView.autoplay(model, messages[index + 1])
+        }
+        .onDisappear { model.replyingTo = nil }
+    }
+
+    private var stack: some View {
+        let chat = model.selectedChat
+        return         VStack(spacing: 0) {
             if !pinned.isEmpty {
                 PinnedBar(pinned: pinned, index: pinIndex % pinned.count) { message in
                     reveal = (message.messageId, (reveal?.count ?? 0) + 1)
@@ -113,52 +162,92 @@ struct ConversationView: View {
                 unseen += 1
             }
 
-            ComposerView(draft: $draft, focused: $composerFocused) {
-                model.send(draft, in: chatId)
+            ComposerView(draft: $draft, attachments: $attachments, focused: $composerFocused) {
+                if let editing = model.editing {
+                    model.edit(editing, to: draft)
+                } else if !attachments.isEmpty {
+                    model.send(files: attachments, caption: draft, in: chatId)
+                    attachments = []
+                } else {
+                    model.send(draft, in: chatId)
+                }
                 draft = ""
             }
         }
-        .navigationTitle(chat?.title ?? "")
-        // Always a subtitle, so the header keeps its height from chat to chat.
-        .navigationSubtitle(subtitle(chat))
-        .toolbarBackground(Palette.incoming, for: .windowToolbar)
-        .toolbarBackground(.visible, for: .windowToolbar)
-        .onAppear {
-            loadExtras()
-            if messages.count < 15 { askPhone() }
-            composerFocused = true
+    }
+
+    private func withEditing(_ content: some View) -> some View {
+        content
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else { return }
+                    DispatchQueue.main.async { add([url]) }
+                }
+            }
+            return true
         }
-        .onChange(of: chatId) {
-            // Another chat in the same view: start over with its first page.
-            messages = Self.firstPage(chatId, core: model.core, revision: model.revision(of: chatId))
-            hasOlder = messages.count >= 25
-            atBottom = true
-            unseen = 0
-            askedPhone = false
-            phoneGaveUp = false
-            draft = ""
-            model.replyingTo = nil
-            pinIndex = 0
-            members = nil
-            loadExtras()
-            if messages.count < 15 { askPhone() }
-            composerFocused = true
+        .onChange(of: model.editing?.id) {
+            if let editing = model.editing, editing.chatId == chatId {
+                attachments = []
+                model.replyingTo = nil
+                draft = editing.text ?? ""
+                composerFocused = true
+            }
         }
-        // Members need the connection, which may come after the chat opens.
-        .onChange(of: model.connection) {
-            if model.connection == .connected && members == nil { loadExtras() }
+        .confirmationDialog(
+            "Eliminare il messaggio?",
+            isPresented: Binding(get: { model.deleting?.chatId == chatId }, set: { if !$0 { model.deleting = nil } }),
+            presenting: model.deleting
+        ) { message in
+            if message.fromMe && !message.deleted
+                && Date().timeIntervalSince1970 - TimeInterval(message.timestamp) < 60 * 3600 {
+                Button("Elimina per tutti", role: .destructive) { model.delete(message, forEveryone: true) }
+            }
+            Button("Elimina per me", role: .destructive) { model.delete(message, forEveryone: false) }
+            Button("Annulla", role: .cancel) {}
+        } message: { _ in
+            Text("\"Elimina per me\" lo toglie solo da questo Mac.")
         }
-        .onChange(of: model.revision(of: chatId)) {
-            reload()
-            pinned = (try? model.core?.pinnedMessages(chatId: chatId)) ?? []
+        .onAppear(perform: installPasteMonitor)
+        .onDisappear {
+            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+            pasteMonitor = nil
         }
-        // Like WhatsApp: when a voice note ends, the next one in a row starts.
-        .onReceive(AudioCenter.shared.$finishedId) { finished in
-            guard let finished, let index = messages.firstIndex(where: { $0.id == finished }),
-                  index + 1 < messages.count, messages[index + 1].kind == .voice else { return }
-            AudioMessageView.autoplay(model, messages[index + 1])
+    }
+
+    private func add(_ urls: [URL]) {
+        model.editing = nil
+        attachments.append(contentsOf: urls.filter { !attachments.contains($0) }.prefix(30 - attachments.count))
+        composerFocused = true
+    }
+
+    /// Command-V with a picture or files on the clipboard attaches them
+    /// (text still pastes as usual).
+    private func installPasteMonitor() {
+        guard pasteMonitor == nil else { return }
+        #if DEBUG
+        if let path = UserDefaults.standard.string(forKey: "TappoAttach") { add([URL(fileURLWithPath: path)]) }
+        #endif
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers == "v",
+                  event.window?.isKeyWindow == true,
+                  NSApp.keyWindow?.attachedSheet == nil
+            else { return event }
+            let board = NSPasteboard.general
+            if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+                add(urls)
+                return nil
+            }
+            if board.string(forType: .string) == nil,
+               let data = board.data(forType: .png) ?? board.data(forType: .tiff),
+               let url = Attachments.save(pasted: data) {
+                add([url])
+                return nil
+            }
+            return event
         }
-        .onDisappear { model.replyingTo = nil }
     }
 
     /// Pinned messages now; group members from the network, then cached.
@@ -236,6 +325,7 @@ struct ConversationView: View {
 struct ComposerView: View {
     @Environment(AppModel.self) private var model
     @Binding var draft: String
+    @Binding var attachments: [URL]
     var focused: FocusState<Bool>.Binding
     let onSend: () -> Void
     @State private var emojiShown = false
@@ -243,7 +333,31 @@ struct ComposerView: View {
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            if let reply = model.replyingTo {
+            if !attachments.isEmpty {
+                AttachmentStrip(attachments: $attachments)
+            }
+            if let editing = model.editing {
+                HStack(spacing: 8) {
+                    Image(systemName: "pencil").foregroundStyle(Palette.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Modifica messaggio").font(.caption.weight(.semibold)).foregroundStyle(Palette.accent)
+                        Text(editing.text ?? "").font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        model.editing = nil
+                        draft = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Annulla modifica")
+                }
+                .frame(height: 34)
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+            } else if let reply = model.replyingTo {
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 2).fill(Palette.accent).frame(width: 3)
                     VStack(alignment: .leading, spacing: 2) {
@@ -267,6 +381,16 @@ struct ComposerView: View {
                 .padding(.top, 8)
             }
             HStack(alignment: .bottom, spacing: 10) {
+                Button(action: pickFiles) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.secondary)
+                        .frame(height: 34)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.editing != nil)
+                .help("Allega foto, video o documenti")
+                .accessibilityLabel("Allega")
                 Button { emojiShown = true } label: {
                     Image(systemName: "face.smiling")
                         .font(.system(size: 20))
@@ -279,7 +403,7 @@ struct ComposerView: View {
                 .popover(isPresented: $emojiShown, arrowEdge: .top) {
                     EmojiPicker { emoji in draft.append(emoji) }
                 }
-                TextField("Scrivi un messaggio", text: $draft, axis: .vertical)
+                TextField(attachments.isEmpty ? "Scrivi un messaggio" : "Aggiungi una didascalia", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
                     .focused(focused)
@@ -294,6 +418,15 @@ struct ComposerView: View {
                         return .handled
                     }
                     .onKeyPress(.escape) {
+                        if model.editing != nil {
+                            model.editing = nil
+                            draft = ""
+                            return .handled
+                        }
+                        if !attachments.isEmpty {
+                            attachments = []
+                            return .handled
+                        }
                         guard model.replyingTo != nil else { return .ignored }
                         model.replyingTo = nil
                         return .handled
@@ -317,7 +450,17 @@ struct ComposerView: View {
     }
 
     private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.connection == .connected
+        (!attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            && model.connection == .connected
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        attachments.append(contentsOf: panel.urls.filter { !attachments.contains($0) })
+        focused.wrappedValue = true
     }
 
     private func send() {
@@ -384,5 +527,67 @@ private struct PinnedBar: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Messaggio fissato: \(current.preview)")
         .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+/// Files waiting to be sent, above the composer: a thumbnail or icon each,
+/// removable. The text typed goes with the first one as its caption.
+private struct AttachmentStrip: View {
+    @Binding var attachments: [URL]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(attachments, id: \.self) { url in
+                    AttachmentTile(url: url) { attachments.removeAll { $0 == url } }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+        }
+    }
+}
+
+private struct AttachmentTile: View {
+    let url: URL
+    let onRemove: () -> Void
+    @State private var image: NSImage?
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Group {
+                if let image {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().scaledToFit().padding(8)
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topTrailing) {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.6))
+                }
+                .buttonStyle(.plain)
+                .padding(3)
+                .accessibilityLabel("Rimuovi \(url.lastPathComponent)")
+            }
+            Text(url.lastPathComponent).font(.caption2).lineLimit(1).truncationMode(.middle).frame(width: 64)
+        }
+        .task(id: url) {
+            let path = url
+            image = await Task.detached(priority: .utility) { () -> NSImage? in
+                guard let source = CGImageSourceCreateWithURL(path as CFURL, nil),
+                      let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                          kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                          kCGImageSourceThumbnailMaxPixelSize: 128,
+                          kCGImageSourceCreateThumbnailWithTransform: true,
+                      ] as CFDictionary)
+                else { return nil }
+                return NSImage(cgImage: cg, size: NSSize(width: 64, height: 64))
+            }.value
+        }
     }
 }
