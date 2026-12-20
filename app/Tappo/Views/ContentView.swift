@@ -55,6 +55,11 @@ struct MainView: View {
                 .hidden()
             }
         }
+        .overlay {
+            if let request = model.viewer {
+                MediaViewer(request: request).id(request.id)
+            }
+        }
         .sheet(item: $model.forwarding) { message in
             ForwardSheet(message: message)
         }

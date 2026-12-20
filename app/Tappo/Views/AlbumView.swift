@@ -1,16 +1,14 @@
 import SwiftUI
 
 /// Four or more photos or videos sent together, as one bubble with a 2×2
-/// grid; "+N" on the last tile opens them all in Quick Look.
+/// grid; "+N" on the last tile opens them all in the viewer.
 struct AlbumView: View {
     @Environment(AppModel.self) private var model
     let messages: [ChatMessage]
     let isGroup: Bool
     let showSender: Bool
 
-    @State private var gallery: [URL] = []
-    @State private var current: URL?
-    @State private var gathering = false
+    private let gathering = false
 
     static let tile: CGFloat = 136
     static let spacing: CGFloat = 3
@@ -55,7 +53,6 @@ struct AlbumView: View {
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 12).fill(last.fromMe ? Palette.outgoing : Palette.incoming))
         .frame(maxWidth: .infinity, alignment: last.fromMe ? .trailing : .leading)
-        .quickLookPreview($current, in: gallery)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Album di \(messages.count) foto")
     }
@@ -85,23 +82,8 @@ struct AlbumView: View {
         }
     }
 
-    /// Downloads what is missing, then shows the whole album in Quick Look.
+    /// The whole album in the viewer, from the first hidden photo.
     private func openAll() {
-        guard !gathering, let core = model.core else { return }
-        gathering = true
-        let refs = messages.map { ($0.chatId, $0.id, $0.media?.cachedPath) }
-        Task {
-            var urls: [URL] = []
-            for (chatId, id, cached) in refs {
-                if let cached, FileManager.default.fileExists(atPath: cached) {
-                    urls.append(URL(fileURLWithPath: cached))
-                } else if let path = await Background.download({ try? core.downloadMedia(chatId: chatId, messageId: id) }) {
-                    urls.append(URL(fileURLWithPath: path))
-                }
-            }
-            gathering = false
-            gallery = urls
-            current = urls.first
-        }
+        model.openViewer(messages[min(4, messages.count - 1)], among: messages)
     }
 }

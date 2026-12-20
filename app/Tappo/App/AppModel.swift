@@ -44,6 +44,8 @@ final class AppModel {
     var deleting: ChatMessage?
     /// The message whose "forward to…" sheet is open.
     var forwarding: ChatMessage?
+    /// Photos and videos open in the in-app viewer.
+    var viewer: ViewerRequest?
     /// "Messaggi importanti" is open.
     var showingStarred = false
     /// A message to bring into view once its chat is open.
@@ -124,6 +126,15 @@ final class AppModel {
         if let list = UserDefaults.standard.string(forKey: "TappoOpenChats") {
             for (i, id) in list.split(separator: ",").enumerated() {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1 + Double(i)) { [weak self] in self?.selectedChatId = String(id) }
+            }
+        }
+        // `-TappoOpenViewer YES`: the latest photo or video of the open chat, in the viewer.
+        if UserDefaults.standard.bool(forKey: "TappoOpenViewer") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, let id = self.selectedChatId,
+                      let last = ((try? self.core?.messages(chatId: id, beforeTimestamp: nil, limit: 400)) ?? [])
+                        .last(where: MediaViewer.shows) else { return }
+                self.openViewer(last)
             }
         }
         if let path = UserDefaults.standard.string(forKey: "TappoWindowSnapshot") {

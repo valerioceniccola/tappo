@@ -264,10 +264,14 @@ struct VisualMediaView: View {
 
     private func open() {
         if fetcher.failed { return retry() }
-        Task {
-            guard let path = await fetcher.fetch(model, message) else { return }
-            preview = URL(fileURLWithPath: path)
+        if isSticker {
+            Task {
+                guard let path = await fetcher.fetch(model, message) else { return }
+                preview = URL(fileURLWithPath: path)
+            }
+            return
         }
+        model.openViewer(message)
     }
 
     private func saveToDownloads() async {
