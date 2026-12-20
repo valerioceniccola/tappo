@@ -35,6 +35,12 @@ pub struct Content {
 }
 
 pub fn parse(message: &wa::Message) -> Parsed {
+    // "HD" photos and videos come twice: the normal one, then the HD copy
+    // as a child pointing at it. The phone shows one: so do we (the copy
+    // was stored as a second, identical-looking message).
+    if dual_upload_parent(message).is_some() {
+        return Parsed::Ignore;
+    }
     let base = message.get_base_message();
 
     if let Some(p) = base.protocol_message.as_option() {
@@ -89,6 +95,35 @@ pub fn parse(message: &wa::Message) -> Parsed {
         return Parsed::Ignore;
     }
     Parsed::Content(c)
+}
+
+/// The message an HD (or original-quality) copy belongs to, when this is
+/// one: its MessageAssociation sits in the MessageContextInfo of the
+/// message or of one of its wrappers.
+pub fn dual_upload_parent(message: &wa::Message) -> Option<String> {
+    use wa::message_association::AssociationType as T;
+    let mut current = message;
+    for _ in 0..6 {
+        if let Some(a) = current.message_context_info.as_option().and_then(|c| c.message_association.as_option()) {
+            let dual = matches!(
+                a.association_type,
+                Some(T::HD_IMAGE_DUAL_UPLOAD | T::HD_VIDEO_DUAL_UPLOAD | T::ORIGINAL_IMAGE_DUAL_UPLOAD
+                    | T::ORIGINAL_VIDEO_DUAL_UPLOAD | T::STREAMED_HD_VIDEO_DUAL_UPLOAD
+                    | T::HEVC_VIDEO_DUAL_UPLOAD | T::AV1_VIDEO_DUAL_UPLOAD)
+            );
+            if dual {
+                return a.parent_message_key.as_option().and_then(|k| k.id.clone()).filter(|id| !id.is_empty());
+            }
+        }
+        let next = current.associated_child_message.as_option().and_then(|w| w.message.as_option())
+            .or_else(|| current.device_sent_message.as_option().and_then(|w| w.message.as_option()))
+            .or_else(|| current.ephemeral_message.as_option().and_then(|w| w.message.as_option()));
+        match next {
+            Some(inner) => current = inner,
+            None => break,
+        }
+    }
+    None
 }
 
 fn has_visible_payload(m: &wa::Message) -> bool {
@@ -435,6 +470,35 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn hd_copy_is_not_a_second_message() {
+        use whatsapp_rust::waproto::protobuf::MessageField;
+        let mut img = wa::message::ImageMessage::default();
+        img.mimetype = Some("image/jpeg".into());
+        let mut inner = wa::Message::default();
+        inner.image_message = MessageField::some(img.clone());
+        let mut key = wa::MessageKey::default();
+        key.id = Some("PARENT".into());
+        let mut assoc = wa::MessageAssociation::default();
+        assoc.association_type = Some(wa::message_association::AssociationType::HD_IMAGE_DUAL_UPLOAD);
+        assoc.parent_message_key = MessageField::some(key);
+        let mut ctx = wa::MessageContextInfo::default();
+        ctx.message_association = MessageField::some(assoc);
+        inner.message_context_info = MessageField::some(ctx);
+        let mut fp = wa::message::FutureProofMessage::default();
+        fp.message = MessageField::some(inner);
+        let mut outer = wa::Message::default();
+        outer.associated_child_message = MessageField::some(fp);
+        assert_eq!(dual_upload_parent(&outer).as_deref(), Some("PARENT"));
+        assert!(matches!(parse(&outer), Parsed::Ignore));
+
+        // The normal photo itself is still a message.
+        let mut plain = wa::Message::default();
+        plain.image_message = MessageField::some(img);
+        assert_eq!(dual_upload_parent(&plain), None);
+        assert!(matches!(parse(&plain), Parsed::Content(_)));
+    }
 
     #[test]
     fn plain_text() {

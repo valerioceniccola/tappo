@@ -242,6 +242,7 @@ impl Store {
             }
             tx.commit()?;
         }
+        move_hd_copies(&conn)?;
         Ok(Self { conn })
     }
 
@@ -1366,5 +1367,88 @@ mod tests {
         let last: i64 = s.conn.query_row("SELECT last_ts FROM chats WHERE id = '39@s.whatsapp.net'", [], |r| r.get(0)).unwrap();
         assert_eq!(last, 30);
         assert_eq!(s.merge_aliased_chats().unwrap(), 0);
+    }
+}
+
+/// Before HD copies were recognised, a photo or video sent "in HD" was kept
+/// twice: the normal one, then 1–5 s later the HD copy, same sender, same
+/// shape, larger. The copy has lost its link to the original (unwrapping
+/// dropped it) but not the pattern: only the original carries the
+/// MessageContextInfo. Copies move, whole, to `hd_copies`: nothing is
+/// deleted, and they can be put back. Once.
+fn move_hd_copies(conn: &Connection) -> rusqlite::Result<()> {
+    let done: bool = conn
+        .prepare("SELECT 1 FROM meta WHERE key = 'hd_copies_moved'")?
+        .exists([])?;
+    if done {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS hd_copies AS SELECT * FROM messages WHERE 0;",
+    )?;
+    struct Row { chat: String, sender: String, ts: i64, kind: i64, id: String, w: u32, h: u32, ctx: bool }
+    let mut rows: Vec<Row> = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT chat_id, sender_id, ts, kind, id, raw FROM messages
+             WHERE kind IN (1, 2) AND deleted = 0 AND raw IS NOT NULL
+             ORDER BY chat_id, sender_id, ts",
+        )?;
+        let mut q = stmt.query([])?;
+        while let Some(r) = q.next()? {
+            let raw: Vec<u8> = r.get(5)?;
+            let Ok(m) = whatsapp_rust::waproto::prelude::protobuf_codec::message_decode(&raw) else { continue };
+            let (w, h) = if let Some(i) = m.image_message.as_option() {
+                (i.width.unwrap_or(0), i.height.unwrap_or(0))
+            } else if let Some(v) = m.video_message.as_option() {
+                (v.width.unwrap_or(0), v.height.unwrap_or(0))
+            } else {
+                continue;
+            };
+            if w == 0 || h == 0 {
+                continue;
+            }
+            rows.push(Row {
+                chat: r.get(0)?, sender: r.get(1)?, ts: r.get(2)?, kind: r.get(3)?, id: r.get(4)?,
+                w, h, ctx: m.message_context_info.is_set(),
+            });
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    for pair in rows.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if is_hd_copy(a.chat == b.chat && a.sender == b.sender && a.kind == b.kind, b.ts - a.ts,
+                      (a.w, a.h, a.ctx), (b.w, b.h, b.ctx)) {
+            tx.execute("INSERT INTO hd_copies SELECT * FROM messages WHERE chat_id = ?1 AND id = ?2",
+                       params![b.chat, b.id])?;
+            tx.execute("DELETE FROM messages WHERE chat_id = ?1 AND id = ?2", params![b.chat, b.id])?;
+        }
+    }
+    tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('hd_copies_moved', '1')", [])?;
+    tx.commit()
+}
+
+/// The second of two media is the first's HD copy: same chat, sender and
+/// kind, 0–5 s later, the same shape at least 1.5× the pixels, and only
+/// the first with a MessageContextInfo.
+fn is_hd_copy(same: bool, gap: i64, a: (u32, u32, bool), b: (u32, u32, bool)) -> bool {
+    let (aw, ah, actx) = (a.0 as f64, a.1 as f64, a.2);
+    let (bw, bh, bctx) = (b.0 as f64, b.1 as f64, b.2);
+    same && (0..=5).contains(&gap) && actx && !bctx
+        && bw * bh > aw * ah * 1.5
+        && (aw / ah - bw / bh).abs() < 0.02
+}
+
+#[cfg(test)]
+mod hd_copy_tests {
+    #[test]
+    fn hd_copy_pattern() {
+        // A photo seen in testing: 1599×899, then 3840×2160 a second later.
+        assert!(super::is_hd_copy(true, 1, (1599, 899, true), (3840, 2160, false)));
+        // Two photos of their own: both with the context, or another shape.
+        assert!(!super::is_hd_copy(true, 1, (1600, 900, true), (3840, 2160, true)));
+        assert!(!super::is_hd_copy(true, 1, (1600, 900, true), (3000, 3000, false)));
+        assert!(!super::is_hd_copy(true, 30, (1600, 900, true), (3840, 2160, false)));
+        assert!(!super::is_hd_copy(false, 1, (1600, 900, true), (3840, 2160, false)));
     }
 }
