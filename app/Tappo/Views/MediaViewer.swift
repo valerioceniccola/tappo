@@ -371,10 +371,9 @@ private struct SenderAvatar: NSViewRepresentable {
     func makeNSView(context: Context) -> AvatarView { AvatarView() }
 
     func updateNSView(_ view: AvatarView, context: Context) {
-        // Own photo isn't known here: "Tu" gets the initials placeholder.
-        let id = message.fromMe ? "me" : (message.senderId.isEmpty ? message.chatId : message.senderId)
+        let id = message.fromMe ? (OwnJid.get(model.core) ?? "me") : (message.senderId.isEmpty ? message.chatId : message.senderId)
         view.configure(title: name, id: id, isGroup: false)
-        if !message.fromMe { view.load(id, core: model.core, online: model.connection == .connected) }
+        if id != "me" { view.load(id, core: model.core, online: model.connection == .connected) }
     }
 }
 

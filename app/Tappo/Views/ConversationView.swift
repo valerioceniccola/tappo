@@ -208,6 +208,9 @@ struct ConversationView: View {
             if first.count < 15 { askPhone() }
             if !composerFocused && !ChatTable.browsingByKeys { composerFocused = true }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .chatReselected)) { note in
+            if showingInfo, note.object as? String == chatId { showingInfo = false }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .typeIntoComposer)) { note in
             ChatTable.browsingByKeys = false
             // Off and on again: the state may still say focused while the

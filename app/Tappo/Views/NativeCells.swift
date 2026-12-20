@@ -1058,9 +1058,10 @@ final class ReactionChipsView: NSView {
                 let who = people.filter { $0.emoji == chip.emoji }.prefix(ReactionChips.maxFaces)
                 for person in who {
                     let face = AvatarView(frame: NSRect(x: x, y: chip.frame.midY - a / 2, width: a, height: a))
-                    let id = person.fromMe ? "me" : person.senderId
+                    // Yours with your own photo; initials only if there is none.
+                    let id = person.fromMe ? (OwnJid.get(model?.core) ?? "me") : person.senderId
                     face.configure(title: person.fromMe ? "Tu" : (person.name ?? ""), id: id, isGroup: false)
-                    if !person.fromMe { face.load(id, core: model?.core, online: online) }
+                    if id != "me" { face.load(id, core: model?.core, online: online) }
                     face.layer?.borderWidth = 1.5
                     face.layer?.borderColor = NSColor.black.withAlphaComponent(0.25).cgColor
                     addSubview(face)
@@ -1127,5 +1128,14 @@ struct ReactionChipsRow: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ReactionChipsView, context: Context) -> CGSize? {
         Self.size(message.reactions, width: width)
+    }
+}
+
+/// Our own address, read once from the core: for our own photo.
+enum OwnJid {
+    private static var cached: String?
+    static func get(_ core: TappoCore?) -> String? {
+        if cached == nil { cached = core?.ownJid() }
+        return cached
     }
 }

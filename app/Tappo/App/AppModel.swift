@@ -317,6 +317,13 @@ final class AppModel {
         case .groups: chats = list.filter(\.isGroup)
         case .all, .archived: chats = list
         }
+        // A message that came into the chat on screen is read at once, as in
+        // WhatsApp for Mac: no "1" on it. (messagesChanged ran before the
+        // list knew of it, so its count was still 0 there.)
+        if let id = selectedChatId, NSApp?.isActive ?? false,
+           let open = list.first(where: { $0.id == id }), open.unreadCount > 0 {
+            core.markChatRead(chatId: id)
+        }
     }
 
     func send(_ text: String, in chatId: String) {

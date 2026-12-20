@@ -130,7 +130,12 @@ struct ChatTableView: NSViewRepresentable {
         func pick(_ row: Int) {
             guard let parent, row >= 0, row < chats.count else { return }
             let id = chats[row].id
-            if parent.model.selectedChatId != id { parent.model.selectedChatId = id }
+            if parent.model.selectedChatId != id {
+                parent.model.selectedChatId = id
+            } else {
+                // The open chat clicked again: from its details, back to it.
+                NotificationCenter.default.post(name: .chatReselected, object: id)
+            }
         }
 
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -146,7 +151,12 @@ struct ChatTableView: NSViewRepresentable {
             guard !settingSelection, let table, let parent else { return }
             let row = table.selectedRow
             let id = row >= 0 && row < chats.count ? chats[row].id : nil
-            if parent.model.selectedChatId != id { parent.model.selectedChatId = id }
+            if parent.model.selectedChatId != id {
+                parent.model.selectedChatId = id
+            } else {
+                // The open chat clicked again: from its details, back to it.
+                NotificationCenter.default.post(name: .chatReselected, object: id)
+            }
         }
 
         // MARK: Right-click menu
@@ -586,4 +596,9 @@ final class OverlayScrollView: NSScrollView {
 extension Notification.Name {
     /// Focus the open chat's composer; with a key event as object, type it there too.
     static let typeIntoComposer = Notification.Name("TappoTypeIntoComposer")
+}
+
+extension Notification.Name {
+    /// The chat already open was clicked in the list (object: its id).
+    static let chatReselected = Notification.Name("TappoChatReselected")
 }

@@ -1031,6 +1031,11 @@ impl TappoCore {
         Ok(())
     }
 
+    /// Our own address (phone number), for our own photo.
+    pub fn own_jid(&self) -> Option<String> {
+        self.inner.store.lock().unwrap().own_jid()
+    }
+
     /// Who reacted to a message, with names, ours first.
     pub fn reactions(&self, chat_id: String, message_id: String) -> Result<Vec<ReactionInfo>, CoreError> {
         Ok(self.inner.store.lock().unwrap().reactions(&chat_id, &message_id)?)
