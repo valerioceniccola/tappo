@@ -27,7 +27,7 @@ enum NativeBubble {
         let out = NSMutableAttributedString(attributedString: formatted(m.text ?? "", size: size))
         // An empty box exactly as wide as the time and ticks: wrapped like a
         // word, so they never overlap the text.
-        let width = ceil(self.size(meta(m), width: .greatestFiniteMagnitude, lines: 1).width) + 6
+        let width = ceil(self.size(meta(m), width: .greatestFiniteMagnitude, lines: 1).width) + 2
         let box = NSTextAttachment()
         box.image = NSImage(size: NSSize(width: width, height: 1))
         box.bounds = NSRect(x: 0, y: 0, width: width, height: 1)
@@ -320,7 +320,7 @@ enum NativeBubble {
             }
         }
         // The field draws its text 2 pt in: 10 here is Messages' 12 on screen.
-        l.body = NSRect(x: 10, y: y, width: finalInner + 4, height: bodyHeight)
+        l.body = NSRect(x: 9, y: y, width: finalInner + 4, height: bodyHeight)
         y += bodyHeight
         y += l.metaOwnLine ? metaSize.height + 5 : 6.5
         let outer = finalInner + 24
@@ -335,7 +335,7 @@ enum NativeBubble {
         let metaY = l.metaOwnLine ? l.body.maxY : l.body.maxY - metaSize.height + 1
         // The label draws 2 pt in from its frame: room for that, so the ticks
         // end 12 pt from the edge like the text, never clipped.
-        l.meta = NSRect(x: l.bubble.maxX - 10 - (metaSize.width + 4), y: metaY,
+        l.meta = NSRect(x: l.bubble.maxX - 8 - (metaSize.width + 4), y: metaY,
                         width: metaSize.width + 4, height: metaSize.height)
         l.height = l.bubble.maxY
         if !m.reactions.isEmpty {
