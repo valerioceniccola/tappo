@@ -535,11 +535,10 @@ struct JumpAction: Equatable {
 extension MessageBubble {
     /// An AppKit popover, so a row redrawn by the table does not close it.
     func showWhoReacted() {
-        guard let view = reactionsAnchor.view, view.window != nil else { return }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: ReactionsDetail(message: message).environment(model))
-        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        // At the mouse, in the window: the SwiftUI anchor can sit in a
+        // hosting view whose frame is not where the bubble is drawn.
+        guard let view = NSApp.keyWindow?.contentView ?? reactionsAnchor.view?.window?.contentView else { return }
+        WhoReacted.show(message, model: model, from: view)
     }
 }
 

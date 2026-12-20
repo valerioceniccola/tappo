@@ -537,13 +537,13 @@ final class AudioCenter: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stop()
         // Some Ogg Opus notes open but will not play directly: those get
         // decoded once to a temporary file the player takes.
-        var player = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
-        if player?.prepareToPlay() != true, let decoded = Self.decoded(path) {
+        var made = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+        if made?.prepareToPlay() != true, let decoded = Self.decoded(path) {
             self.decodedFile = decoded
-            player = try? AVAudioPlayer(contentsOf: decoded)
-            _ = player?.prepareToPlay()
+            made = try? AVAudioPlayer(contentsOf: decoded)
+            _ = made?.prepareToPlay()
         }
-        guard let p = player else {
+        guard let p = made else {
             NSSound.beep()
             return
         }
@@ -551,7 +551,8 @@ final class AudioCenter: NSObject, ObservableObject, AVAudioPlayerDelegate {
         p.rate = rate
         p.delegate = self
         p.play()
-        player = p
+        // Kept here: a player nobody holds stops at once.
+        self.player = p
         currentId = id
         duration = p.duration
         isPlaying = true

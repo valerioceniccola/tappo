@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Full emoji panel: search, Recenti and categories. Used for reactions and
@@ -103,8 +104,13 @@ struct ReactionsDetail: View {
     @Environment(AppModel.self) private var model
     let message: ChatMessage
 
-    @State private var people: [ReactionInfo] = []
+    @State private var people: [ReactionInfo]
     @State private var selected: String?
+
+    init(message: ChatMessage, people: [ReactionInfo]) {
+        self.message = message
+        _people = State(initialValue: people)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -116,33 +122,38 @@ struct ReactionsDetail: View {
             }
             .padding(8)
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(shown, id: \.senderId) { person in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(person.fromMe ? "Tu" : (person.name ?? phone(person.senderId)))
-                                    .lineLimit(1)
-                                if person.fromMe {
-                                    Text("Clicca per rimuovere").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Text(person.emoji).font(.title3)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if person.fromMe { model.react(to: message, with: person.emoji) }
-                        }
-                    }
-                }
+            if people.count > 7 {
+                ScrollView { rows }.frame(height: 300)
+            } else {
+                rows.padding(.vertical, 4)
             }
         }
-        .frame(width: 280, height: min(CGFloat(people.count) * 40 + 60, 320))
-        .onAppear {
-            people = (try? model.core?.reactions(chatId: message.chatId, messageId: message.id)) ?? []
+        .frame(width: 280)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(shown, id: \.senderId) { person in
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(person.fromMe ? "Tu" : (person.name ?? phone(person.senderId)))
+                            .lineLimit(1)
+                        if person.fromMe {
+                            Text("Clicca per rimuovere").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Text(person.emoji).font(.title3)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if person.fromMe { model.react(to: message, with: person.emoji) }
+                }
+            }
         }
     }
 
@@ -174,5 +185,27 @@ struct ReactionsDetail: View {
     private func phone(_ jid: String) -> String {
         let user = jid.split(separator: "@").first.map(String.init) ?? jid
         return jid.hasSuffix("@s.whatsapp.net") ? "+" + user : "Partecipante"
+    }
+}
+
+/// "Chi ha reagito" in an AppKit popover, sized on its rows.
+@MainActor
+enum WhoReacted {
+    /// Shown on `rect` of `view`; with no rect, at the mouse (the capsule
+    /// just clicked, or where the menu was opened).
+    static func show(_ message: ChatMessage, model: AppModel, from view: NSView, rect: NSRect? = nil) {
+        guard let window = view.window else { return }
+        let people = (try? model.core?.reactions(chatId: message.chatId, messageId: message.id)) ?? []
+        let hosting = NSHostingController(rootView: ReactionsDetail(message: message, people: people).environment(model))
+        hosting.sizingOptions = [.preferredContentSize]
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = hosting
+        var anchor = rect ?? .zero
+        if rect == nil {
+            let p = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            anchor = NSRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)
+        }
+        popover.show(relativeTo: anchor, of: view, preferredEdge: .maxY)
     }
 }

@@ -21,6 +21,7 @@ struct ChatTableView: NSViewRepresentable {
         table.onPick = { [weak coordinator = context.coordinator] row in coordinator?.pick(row) }
         table.headerView = nil
         table.style = .sourceList
+        table.selectionHighlightStyle = .regular
         table.rowHeight = 58
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.backgroundColor = .clear
@@ -160,11 +161,15 @@ struct ChatTableView: NSViewRepresentable {
 /// chat appearing, not a click earlier.
 final class ChatTable: NSTableView {
     var onPick: (Int) -> Void = { _ in }
+    /// Set while moving through chats with the arrows: the conversation then
+    /// leaves the keyboard to the list instead of focusing its composer.
+    static var browsingByKeys = false
 
     override func mouseDown(with event: NSEvent) {
         if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
         let row = row(at: convert(event.locationInWindow, from: nil))
         guard row >= 0 else { return super.mouseDown(with: event) }
+        ChatTable.browsingByKeys = false
         window?.makeFirstResponder(self)
         onPick(row)
     }
@@ -178,6 +183,7 @@ final class ChatTable: NSTableView {
         let next = current < 0 ? 0 : current + (down ? 1 : -1)
         guard next >= 0, next < numberOfRows else { return }
         scrollRowToVisible(next)
+        ChatTable.browsingByKeys = true
         onPick(next)
     }
 }
@@ -186,6 +192,11 @@ final class ChatTable: NSTableView {
 /// texts keep their colors.
 final class ChatRowView: NSTableRowView {
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+    /// Never the focused (blue) look, whoever has the keyboard.
+    override var isEmphasized: Bool {
+        get { false }
+        set {}
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 6, dy: 1)

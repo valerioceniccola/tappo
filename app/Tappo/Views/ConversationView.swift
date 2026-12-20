@@ -147,7 +147,7 @@ struct ConversationView: View {
             if !hits.isEmpty { hits = [] }
             loadExtras()
             if first.count < 15 { askPhone() }
-            if !composerFocused { composerFocused = true }
+            if !composerFocused && !ChatTable.browsingByKeys { composerFocused = true }
         }
         // Members need the connection, which may come after the chat opens.
         .onChange(of: model.connection) {

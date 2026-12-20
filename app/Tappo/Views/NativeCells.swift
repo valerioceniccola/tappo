@@ -448,10 +448,7 @@ final class NativeTextCell: NSTableCellView {
 
     private func showWhoReacted() {
         guard let m = message, let c = context else { return }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: ReactionsDetail(message: m).environment(c.model))
-        popover.show(relativeTo: reactions.bounds, of: reactions, preferredEdge: .maxY)
+        WhoReacted.show(m, model: c.model, from: reactions, rect: reactions.bounds)
     }
 
     // MARK: Context menu
