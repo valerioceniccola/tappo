@@ -375,9 +375,10 @@ enum NativeBubble {
                         width: metaSize.width + 4, height: metaSize.height)
         if hasReactions {
             l.reactions = chipsBox.offsetBy(dx: x, dy: 0)
-            // On the chips' last line, centred on it; else just under them.
-            let lastRow = l.chips.last.map { $0.frame.midY } ?? 0
-            let my = metaOnChips ? chipsBox.minY + lastRow - metaSize.height / 2 + 1 : chipsBox.maxY + 2
+            // On the chips' last line, sitting low on it as in Telegram;
+            // else just under them.
+            let lastRow = l.chips.last.map { $0.frame.maxY } ?? 0
+            let my = metaOnChips ? chipsBox.minY + lastRow - metaSize.height + 3 : chipsBox.maxY + 2
             l.meta = NSRect(x: l.meta.minX, y: my, width: l.meta.width, height: l.meta.height)
         }
         l.height = l.bubble.maxY
