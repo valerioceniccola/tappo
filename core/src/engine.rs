@@ -1683,6 +1683,16 @@ impl Inner {
             if web.starred == Some(true) {
                 let _ = store.set_starred(&chat_id, key.id.as_deref().unwrap_or_default(), true, web.message_timestamp.unwrap_or_default() as i64);
             }
+            // A message pinned before the sync carries its pin with it.
+            if let Some(p) = web.pin_in_chat.as_option() {
+                use wa::pin_in_chat::Type;
+                let pin = p.r#type == Some(Type::PIN_FOR_ALL);
+                let at = p.server_timestamp_ms.or(p.sender_timestamp_ms).map(|ms| ms / 1000)
+                    .unwrap_or(web.message_timestamp.unwrap_or_default() as i64);
+                let secs = p.message_add_on_context_info.as_option().and_then(|c| c.message_add_on_duration_in_secs).unwrap_or(7 * 24 * 3600);
+                let expires = if secs == 0 { 0 } else { at + secs as i64 };
+                let _ = store.set_pin(&chat_id, key.id.as_deref().unwrap_or_default(), pin, at, expires);
+            }
             // Votes on this poll, already decrypted by the phone.
             for u in &web.poll_updates {
                 let Some(vote) = u.vote.as_option() else { continue };
