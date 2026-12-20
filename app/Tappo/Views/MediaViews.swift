@@ -630,76 +630,72 @@ struct AudioMessageView: View {
 
     private var isCurrent: Bool { center.currentId == message.id }
 
-    var body: some View {
-        HStack(spacing: 10) {
-            Button(action: play) {
-                ZStack {
-                    if fetcher.loading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: isCurrent && center.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 18))
-                            .offset(x: isCurrent && center.isPlaying ? 0 : 2)
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Palette.accent.opacity(0.22)))
-                .foregroundStyle(Palette.accent)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isCurrent && center.isPlaying ? "Pausa" : "Riproduci")
+    @State private var hovering = false
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            waveform
-                            Circle()
-                                .fill(Palette.accent)
-                                .frame(width: 11, height: 11)
-                                .offset(x: max(0, min(geo.size.width - 11, geo.size.width * progress - 5.5)))
+    /// Like Messages: a white play button, the waveform, the time; the
+    /// speed only while playing or under the mouse.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 10) {
+                Button(action: play) {
+                    ZStack {
+                        Circle().fill(Color.white)
+                        if fetcher.loading {
+                            ProgressView().controlSize(.small).tint(bubbleColor)
+                        } else {
+                            Image(systemName: isCurrent && center.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(bubbleColor)
+                                .offset(x: isCurrent && center.isPlaying ? 0 : 1.5)
                         }
-                        .frame(maxHeight: .infinity)
+                    }
+                    .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isCurrent && center.isPlaying ? "Pausa" : "Riproduci")
+
+                GeometryReader { geo in
+                    waveform
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                             if isCurrent { center.seek(to: value.location.x / geo.size.width) }
                         })
-                    }
-                    .frame(height: 28)
+                }
+                .frame(height: 24)
+
+                Text(timeLabel)
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 30, alignment: .trailing)
+                if isCurrent || hovering {
                     speedButton
                 }
-                HStack {
-                    Text(timeLabel).font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                    if fetcher.failure == .expired {
-                        Text("Premi ▶ per riscaricarlo").font(.caption2).foregroundStyle(.secondary)
-                            .help("WhatsApp non ha più il file: lo chiedo al telefono di chi l'ha mandato")
-                    } else if fetcher.failed {
-                        Text("Non disponibile, premi ▶ per riprovare").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if message.kind == .voice && !isCurrent {
-                        Image(systemName: "mic.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(message.fromMe ? Color.secondary : Palette.accent)
-                    }
-                }
+            }
+            if fetcher.failure == .expired {
+                Text("Premi ▶ per riscaricarlo").font(.caption2).foregroundStyle(.secondary)
+                    .help("WhatsApp non ha più il file: lo chiedo al telefono di chi l'ha mandato")
+            } else if fetcher.failed {
+                Text("Non disponibile, premi ▶ per riprovare").font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .frame(width: 300)
-        .padding(.vertical, 2)
+        .frame(width: 250)
+        .onHover { hovering = $0 }
     }
+
+    private var bubbleColor: Color { message.fromMe ? Palette.outgoing : Palette.incoming }
 
     /// 1×, 1,5×, 2×: a click goes to the next speed, the menu picks one.
     /// The choice holds for every note, like WhatsApp.
     private var speedButton: some View {
         Button { center.cycleRate() } label: {
             Text(rateLabel)
-                .font(.caption.weight(.semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(Palette.accent)
-                .frame(minWidth: 38)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Palette.accent.opacity(0.18)))
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 28)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.secondary.opacity(0.18)))
         }
         .buttonStyle(.plain)
         .help("Velocità di riproduzione")
@@ -723,7 +719,7 @@ struct AudioMessageView: View {
             ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
                 let played = Double(index) / Double(bars.count) < progress
                 Capsule()
-                    .fill(played ? Palette.accent : Color.secondary.opacity(0.45))
+                    .fill(played ? Color.primary : Color.secondary.opacity(0.5))
                     .frame(width: 3, height: max(4, 20 * value))
                     .frame(maxWidth: .infinity)
             }
