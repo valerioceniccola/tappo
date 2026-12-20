@@ -39,6 +39,9 @@ targets:
       path: Info.plist
       properties:
         CFBundleIconFile: AppIcon
+        # Italian, so system menus and Sparkle's windows speak it too.
+        CFBundleDevelopmentRegion: it
+        CFBundleLocalizations: [it]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SUFeedURL: https://github.com/valerioceniccola/tappo/releases/latest/download/appcast.xml

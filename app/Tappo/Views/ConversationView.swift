@@ -1142,5 +1142,5 @@ private struct GlassCapsule: ViewModifier {
 
 /// How many chats at the top of the list are made ready to open in advance.
 enum Prewarm {
-    static let count = 10
+    static let count = 6
 }
