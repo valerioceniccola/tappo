@@ -622,35 +622,38 @@ struct AudioMessageView: View {
                         ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: isCurrent && center.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 15))
-                            .offset(x: isCurrent && center.isPlaying ? 0 : 1.5)
+                            .font(.system(size: 18))
+                            .offset(x: isCurrent && center.isPlaying ? 0 : 2)
                     }
                 }
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .background(Circle().fill(Palette.accent.opacity(0.22)))
                 .foregroundStyle(Palette.accent)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isCurrent && center.isPlaying ? "Pausa" : "Riproduci")
 
-            VStack(alignment: .leading, spacing: 3) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        waveform
-                        // Scrubber dot.
-                        Circle()
-                            .fill(Palette.accent)
-                            .frame(width: 10, height: 10)
-                            .offset(x: geo.size.width * progress - 5)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            waveform
+                            Circle()
+                                .fill(Palette.accent)
+                                .frame(width: 11, height: 11)
+                                .offset(x: max(0, min(geo.size.width - 11, geo.size.width * progress - 5.5)))
+                        }
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                            if isCurrent { center.seek(to: value.location.x / geo.size.width) }
+                        })
                     }
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                        if isCurrent { center.seek(to: value.location.x / geo.size.width) }
-                    })
+                    .frame(height: 28)
+                    speedButton
                 }
-                .frame(height: 22)
                 HStack {
-                    Text(timeLabel).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                    Text(timeLabel).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     if fetcher.failure == .expired {
                         Text("Premi ▶ per riscaricarlo").font(.caption2).foregroundStyle(.secondary)
                             .help("WhatsApp non ha più il file: lo chiedo al telefono di chi l'ha mandato")
@@ -658,23 +661,38 @@ struct AudioMessageView: View {
                         Text("Non disponibile, premi ▶ per riprovare").font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if isCurrent {
-                        Button(rateLabel) { center.cycleRate() }
-                            .buttonStyle(.plain)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 5)
-                            .background(Capsule().fill(Color.secondary.opacity(0.25)))
+                    if message.kind == .voice && !isCurrent {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(message.fromMe ? Color.secondary : Palette.accent)
                     }
                 }
             }
-            if message.kind == .voice && !isCurrent {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(message.fromMe ? Color.secondary : Palette.accent)
+        }
+        .frame(width: 300)
+        .padding(.vertical, 2)
+    }
+
+    /// 1×, 1,5×, 2×: a click goes to the next speed, the menu picks one.
+    /// The choice holds for every note, like WhatsApp.
+    private var speedButton: some View {
+        Button { center.cycleRate() } label: {
+            Text(rateLabel)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(Palette.accent)
+                .frame(minWidth: 38)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Palette.accent.opacity(0.18)))
+        }
+        .buttonStyle(.plain)
+        .help("Velocità di riproduzione")
+        .accessibilityLabel("Velocità \(rateLabel)")
+        .contextMenu {
+            ForEach([Float(1), 1.5, 2], id: \.self) { r in
+                Button(r == 1 ? "1×" : r == 1.5 ? "1,5×" : "2×") { center.rate = r }
             }
         }
-        .frame(width: 240)
-        .padding(.vertical, 2)
     }
 
     private var progress: Double {
@@ -684,26 +702,25 @@ struct AudioMessageView: View {
 
     @ViewBuilder
     private var waveform: some View {
-        if let samples = info.waveform, !samples.isEmpty {
-            let bars = Self.resample(samples, to: 30)
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
-                    let played = Double(index) / Double(bars.count) < progress
-                    Capsule()
-                        .fill(played ? Palette.accent : Color.secondary.opacity(0.55))
-                        .frame(width: 3, height: max(3, 22 * value))
-                }
+        let bars = info.waveform.flatMap { $0.isEmpty ? nil : Self.resample($0, to: 40) } ?? Self.standIn(message.id, count: 40)
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
+                let played = Double(index) / Double(bars.count) < progress
+                Capsule()
+                    .fill(played ? Palette.accent : Color.secondary.opacity(0.55))
+                    .frame(width: 2.5, height: max(3, 26 * value))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.35)).frame(height: 3)
-                GeometryReader { geo in
-                    Capsule().fill(Palette.accent).frame(width: geo.size.width * progress, height: 3)
-                }
-                .frame(height: 3)
-            }
-            .frame(maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    /// Bars for notes that came without a waveform: steady per message, so
+    /// they look like a voice note and do not change between redraws.
+    static func standIn(_ id: String, count: Int) -> [CGFloat] {
+        var seed = UInt64(truncatingIfNeeded: id.utf8.reduce(5381) { ($0 << 5) &+ $0 &+ Int($1) })
+        return (0..<count).map { _ in
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return 0.25 + CGFloat((seed >> 33) % 1000) / 1000 * 0.6
         }
     }
 
