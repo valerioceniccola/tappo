@@ -229,7 +229,7 @@ enum NativeBubble {
         var l = Layout()
         let fontSize = textSize
         let maxOuter = max(max((width - 32) * 0.7, 120) - hoverWidth - 6, 60)
-        let limit = maxOuter - 20
+        let limit = maxOuter - 24
 
         let body = self.body(m, size: fontSize)
         let senderText = isGroup && showSender && !m.fromMe ? senderLabel(m) : nil
@@ -247,13 +247,13 @@ enum NativeBubble {
         }
         let inner = ceil(min(ideal, limit))
         let top: CGFloat = showSender ? 6 : 0
-        var y: CGFloat = top + 6
+        var y: CGFloat = top + 7
         if senderText != nil {
-            l.sender = NSRect(x: 10, y: y, width: inner, height: senderSize.height)
+            l.sender = NSRect(x: 12, y: y, width: inner, height: senderSize.height)
             y += senderSize.height + 4
         }
         if m.forwarded > 0 {
-            l.forwarded = NSRect(x: 10, y: y, width: inner, height: forwardedSize.height)
+            l.forwarded = NSRect(x: 12, y: y, width: inner, height: forwardedSize.height)
             y += forwardedSize.height + 4
         }
         if let preview = m.replyPreview {
@@ -267,7 +267,7 @@ enum NativeBubble {
             let h = self.size(NSAttributedString(string: preview, attributes: [.font: caption]), width: textWidth, lines: 2).height
             l.quoteText = NSRect(x: 15, y: qy, width: textWidth, height: h)
             qy += h + 6
-            l.quote = NSRect(x: 10, y: y, width: inner, height: qy)
+            l.quote = NSRect(x: 12, y: y, width: inner, height: qy)
             y += qy + 4
         }
         // Time after the last line when it fits there (the text then holds
@@ -295,10 +295,10 @@ enum NativeBubble {
                 l.quoteText = l.quoteText.map { NSRect(x: $0.minX, y: $0.minY, width: finalInner - 21, height: $0.height) }
             }
         }
-        l.body = NSRect(x: 10, y: y, width: finalInner, height: bodyHeight)
+        l.body = NSRect(x: 12, y: y, width: finalInner, height: bodyHeight)
         y += bodyHeight
-        y += l.metaOwnLine ? metaSize.height + 4 : 5
-        let outer = finalInner + 20
+        y += l.metaOwnLine ? metaSize.height + 5 : 6
+        let outer = finalInner + 24
         let x = m.fromMe ? width - 16 - outer : 16
         l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
         // Shift the inner frames into row coordinates.
@@ -308,7 +308,7 @@ enum NativeBubble {
         l.quote = shift(l.quote)
         l.body = l.body.offsetBy(dx: x, dy: 0)
         let metaY = l.metaOwnLine ? l.body.maxY : l.body.maxY - metaSize.height + 2
-        l.meta = NSRect(x: l.bubble.maxX - 10 - metaSize.width, y: metaY,
+        l.meta = NSRect(x: l.bubble.maxX - 12 - metaSize.width, y: metaY,
                         width: metaSize.width, height: metaSize.height)
         l.height = l.bubble.maxY
         if !m.reactions.isEmpty {
@@ -544,7 +544,7 @@ private final class BubbleBackground: NSView {
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         NSColor(fromMe ? Palette.outgoing : Palette.incoming).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+        NSBezierPath(roundedRect: bounds, xRadius: 17, yRadius: 17).fill()
     }
 }
 

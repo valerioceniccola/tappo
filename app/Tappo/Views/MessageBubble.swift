@@ -231,10 +231,10 @@ struct MessageBubble: View {
                 meta.frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 17)
                 .fill(message.fromMe ? Palette.outgoing : Palette.incoming)
         )
     }
