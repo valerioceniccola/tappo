@@ -32,11 +32,17 @@ private struct GeneralSettings: View {
                 }
             }
             WallpaperSettings()
-            GiphyKeyField()
+            Section("GIF") {
+                GiphyKeyField()
+            }
             Text("Invio manda il messaggio, Maiuscole-Invio va a capo.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
+        // Grouped rows grow with what they hold: the key's result and help
+        // text no longer spill over the next row.
+        .formStyle(.grouped)
+        .frame(minHeight: 520)
     }
 }
 
@@ -203,13 +209,17 @@ private struct GiphyKeyField: View {
                 Text("Scrivi \"@gif\" e una parola nella chat per cercare le GIF. La chiave è gratuita su developers.giphy.com e resta nel Portachiavi del Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     @ViewBuilder private var status: some View {
         switch state {
-        case .idle: EmptyView()
+        case .idle:
+            if Giphy.key != nil {
+                Label("Chiave salvata", systemImage: "key.fill").foregroundStyle(.secondary).font(.callout)
+            }
         case .checking:
             HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Verifico…") }.font(.callout)
         case .valid:

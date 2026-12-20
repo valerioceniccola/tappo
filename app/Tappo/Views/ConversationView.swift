@@ -34,6 +34,7 @@ struct ConversationView: View {
     @State private var loaded: Bool
     @State private var atBottom = true
     @State private var unseen = 0
+    @State private var showingInfo = false
     @State private var askedPhone = false
     @State private var phoneGaveUp = false
 
@@ -82,26 +83,13 @@ struct ConversationView: View {
         #endif
         let chat = model.selectedChat
         withEditing(stack)
-        // Room under the toolbar for Messages' header: a big photo with
-        // the name in a glass capsule under it, over the messages.
-        // The pinned message floats under it, in glass, never as a band
-        // (a band stopped the messages reaching the toolbar, which then
-        // drew itself opaque over the photo).
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: pinned.isEmpty ? 26 : 70) }
-        .overlay(alignment: .top) {
+        // WhatsApp for Mac's header: profile on the left, the pinned
+        // message in the middle, the buttons on the right, each a glass
+        // capsule of the toolbar; the messages run on under it.
+        .inspector(isPresented: $showingInfo) {
             if let chat {
-                VStack(spacing: 6) {
-                    ChatHeader(chat: chat, subtitle: subtitle(chat), model: model)
-                    if !pinned.isEmpty {
-                        PinnedBar(pinned: pinned, index: pinIndex % pinned.count) { message in
-                            reveal = (message.messageId, (reveal?.count ?? 0) + 1)
-                            pinIndex += 1
-                        }
-                        .frame(maxWidth: 520)
-                        .padding(.horizontal, 16)
-                    }
-                }
-                .ignoresSafeArea(edges: .top)
+                ChatInfoView(chat: chat, onClose: { showingInfo = false })
+                    .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
             }
         }
         .modifier(HiddenTitle(title: chat?.title ?? ""))
@@ -112,8 +100,28 @@ struct ConversationView: View {
             jump(to: target.messageId)
         }
         .toolbar {
-            // Like Messages: the photo and the name in the middle; under the
-            // name only what helps (online, typing, last seen, members).
+            ToolbarItem(placement: .navigation) {
+                if let chat {
+                    Button { showingInfo.toggle() } label: {
+                        ProfileLabel(chat: chat, subtitle: subtitle(chat), model: model)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dettagli della chat")
+                    .accessibilityLabel("Dettagli di \(chat.title)")
+                }
+            }
+            if !pinned.isEmpty {
+                ToolbarItem(placement: .principal) {
+                    PinnedBar(pinned: pinned, index: pinIndex % pinned.count,
+                              onSelect: { message in
+                                  reveal = (message.messageId, (reveal?.count ?? 0) + 1)
+                                  pinIndex += 1
+                              },
+                              onJump: { message in
+                                  reveal = (message.messageId, (reveal?.count ?? 0) + 1)
+                              })
+                }
+            }
             if #available(macOS 26.0, *) {
                 ToolbarSpacer(.flexible)
             }
@@ -852,39 +860,54 @@ private struct PinnedBar: View {
     let pinned: [PinnedMessage]
     let index: Int
     let onSelect: (PinnedMessage) -> Void
+    let onJump: (PinnedMessage) -> Void
 
-    /// A floating glass capsule on one line: pin, author, text; a click
-    /// goes to the message (and on to the next pinned one).
+    /// WhatsApp's: ticks for how many, "Messaggio fissato" over the text on
+    /// one line; a click goes to it and on to the next, the list icon
+    /// shows them all.
     var body: some View {
         let current = pinned[index]
-        Button { onSelect(current) } label: {
-            HStack(spacing: 8) {
-                if pinned.count > 1 {
-                    VStack(spacing: 2) {
-                        ForEach(pinned.indices, id: \.self) { i in
-                            Capsule().fill(i == index ? Palette.accent : Color.secondary.opacity(0.4))
-                                .frame(width: 2)
+        HStack(spacing: 8) {
+            Button { onSelect(current) } label: {
+                HStack(spacing: 8) {
+                    if pinned.count > 1 {
+                        VStack(spacing: 2) {
+                            ForEach(pinned.indices, id: \.self) { i in
+                                Capsule().fill(i == index ? Palette.accent : Color.secondary.opacity(0.4))
+                                    .frame(width: 2)
+                            }
                         }
+                        .frame(height: 26)
+                    } else {
+                        Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
-                    .frame(height: 18)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Messaggio fissato")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.accent)
+                        Text((current.fromMe ? "Tu: " : current.senderName.map { "\($0): " } ?? "") + current.preview)
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: 260, alignment: .leading)
                 }
-                Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(.secondary)
-                Text(current.fromMe ? "Tu" : (current.senderName ?? "Fissato"))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Palette.accent)
-                    .fixedSize()
-                Text(current.preview)
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-                    .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .frame(height: 32)
-            .modifier(GlassCapsule())
-            .contentShape(Capsule())
+            .buttonStyle(.plain)
+            .accessibilityLabel("Messaggio fissato: \(current.preview)")
+            Menu {
+                ForEach(pinned, id: \.messageId) { item in
+                    Button((item.fromMe ? "Tu: " : item.senderName.map { "\($0): " } ?? "") + item.preview) { onJump(item) }
+                }
+            } label: {
+                Image(systemName: "list.bullet")
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Tutti i messaggi fissati")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Messaggio fissato: \(current.preview)")
+        .padding(.horizontal, 10)
     }
 }
 
@@ -1046,38 +1069,33 @@ private struct HiddenTitle: ViewModifier {
     }
 }
 
-/// Messages' conversation header: the photo, and under it the name (and
-/// online / typing / members, small) in a glass capsule.
-private struct ChatHeader: View {
+/// The toolbar's profile capsule: photo, name, and under it the status
+/// (online, typing, last seen, members).
+private struct ProfileLabel: View {
     let chat: ChatSummary
     let subtitle: String
     let model: AppModel
 
     var body: some View {
-        VStack(spacing: -6) {
+        HStack(spacing: 8) {
             ChatAvatar(chat: chat, model: model)
-                .frame(width: 40, height: 40)
-                .zIndex(1)
-            VStack(spacing: 0) {
+                .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 0) {
                 Text(chat.title)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, subtitle.isEmpty ? 6 : 4)
-            .frame(maxWidth: 360)
-            .fixedSize(horizontal: true, vertical: false)
-            .modifier(GlassCapsule())
+            .frame(maxWidth: 220, alignment: .leading)
         }
-        .padding(.top, 6)
-        .accessibilityElement(children: .combine)
-        .allowsHitTesting(false)
+        .padding(.leading, 3)
+        .padding(.trailing, 10)
+        .contentShape(Rectangle())
     }
 }
 
