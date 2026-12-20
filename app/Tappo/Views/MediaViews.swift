@@ -440,7 +440,7 @@ struct LoopingVideo: NSViewRepresentable {
     }
 
     func updateNSView(_ view: PlayerView, context: Context) {
-        if playing { view.player.play() } else { view.player.pause() }
+        view.wanted = playing
     }
 
     static func dismantleNSView(_ view: PlayerView, coordinator: ()) {
@@ -451,6 +451,17 @@ struct LoopingVideo: NSViewRepresentable {
     final class PlayerView: NSView {
         let player = AVQueuePlayer()
         private var looper: AVPlayerLooper?
+        /// Plays when wanted and on screen: a chat kept hidden in the
+        /// background does not keep its GIFs running.
+        var wanted = true { didSet { apply() } }
+
+        private func apply() {
+            if wanted && !isHiddenOrHasHiddenAncestor && window != nil { player.play() } else { player.pause() }
+        }
+
+        override func viewDidHide() { super.viewDidHide(); apply() }
+        override func viewDidUnhide() { super.viewDidUnhide(); apply() }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); apply() }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -466,7 +477,7 @@ struct LoopingVideo: NSViewRepresentable {
         func load(_ url: URL) {
             let item = AVPlayerItem(url: url)
             looper = AVPlayerLooper(player: player, templateItem: item)
-            player.play()
+            apply()
         }
     }
 }

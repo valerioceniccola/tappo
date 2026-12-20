@@ -18,6 +18,9 @@ struct ConversationView: View {
         nonmutating set {
             stored = newValue
             if storedFor != chatId { storedFor = chatId }
+            // Coming back to this chat shows exactly these rows: its table,
+            // kept in the background, then has nothing to redo.
+            FirstPages.remember(chatId, revision: model.revision(of: chatId), newValue)
         }
     }
     @State private var hasOlder = true
@@ -681,8 +684,16 @@ enum FirstPages {
         }
         let page = load()
         entries.append((chat, revision, page))
-        if entries.count > 5 { entries.removeFirst() }
+        if entries.count > 6 { entries.removeFirst() }
         return page
+    }
+
+    /// What the chat shows now, older pages included, for when it is opened again.
+    static func remember(_ chat: String, revision: Int, _ messages: [ChatMessage]) {
+        guard messages.first.map({ $0.chatId == chat }) ?? true else { return }
+        entries.removeAll { $0.chat == chat }
+        entries.append((chat, revision, messages))
+        if entries.count > 6 { entries.removeFirst() }
     }
 }
 

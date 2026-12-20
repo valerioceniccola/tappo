@@ -28,51 +28,101 @@ struct MessageListView: NSViewRepresentable {
     var unreadCount = 0
     var onJump: (String) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Panes { Panes() }
+    typealias Coordinator = Panes
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let table = NSTableView()
-        table.headerView = nil
-        table.style = .plain
-        table.backgroundColor = .clear
-        table.selectionHighlightStyle = .none
-        table.intercellSpacing = NSSize(width: 0, height: 2)
-        table.rowHeight = 40
-        table.gridStyleMask = []
-        table.focusRingType = .none
-        table.allowsColumnSelection = false
-        let column = NSTableColumn(identifier: .init("message"))
-        column.resizingMask = .autoresizingMask
-        table.addTableColumn(column)
-        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        table.dataSource = context.coordinator
-        table.delegate = context.coordinator
-
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        scroll.drawsBackground = false
-        scroll.contentView.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.automaticallyAdjustsContentInsets = false
-        scroll.contentInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
-        scroll.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(
-            context.coordinator, selector: #selector(Coordinator.scrolled),
-            name: NSView.boundsDidChangeNotification, object: scroll.contentView)
-        context.coordinator.table = table
-        context.coordinator.scroll = scroll
-        return scroll
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        context.coordinator.container = container
+        return container
     }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ container: NSView, context: Context) {
         context.coordinator.update(self)
     }
 
-    // MARK: - Coordinator
+    /// One table per recently opened chat (the last few), kept laid out and
+    /// drawn: going back to one of them only shows it again, with nothing
+    /// to rebuild. The others are hidden; the oldest are dropped.
+    @MainActor
+    final class Panes {
+        weak var container: NSView?
+        private var panes: [(chatId: String, coordinator: ListCoordinator, scroll: NSScrollView)] = []
+        private static let kept = 6
+
+        func update(_ view: MessageListView) {
+            guard let container else { return }
+            if panes.last?.chatId != view.chatId {
+                var index = panes.firstIndex { $0.chatId == view.chatId }
+                // Opened again with unread messages: start fresh at the unread line.
+                if let i = index, view.unreadCount > 0 {
+                    panes[i].scroll.removeFromSuperview()
+                    panes.remove(at: i)
+                    index = nil
+                }
+                let pane: (chatId: String, coordinator: ListCoordinator, scroll: NSScrollView)
+                if let i = index {
+                    pane = panes.remove(at: i)
+                } else {
+                    let coordinator = ListCoordinator()
+                    let scroll = Self.makeScroll(coordinator)
+                    scroll.frame = container.bounds
+                    scroll.autoresizingMask = [.width, .height]
+                    scroll.isHidden = true
+                    container.addSubview(scroll)
+                    pane = (view.chatId, coordinator, scroll)
+                }
+                panes.append(pane)
+                for other in panes.dropLast() where !other.scroll.isHidden { other.scroll.isHidden = true }
+                pane.scroll.isHidden = false
+                while panes.count > Self.kept {
+                    panes.removeFirst().scroll.removeFromSuperview()
+                }
+                if index != nil { pane.coordinator.activated(view) }
+            }
+            panes.last?.coordinator.update(view)
+        }
+
+        private static func makeScroll(_ coordinator: ListCoordinator) -> NSScrollView {
+            let table = NSTableView()
+            table.headerView = nil
+            table.style = .plain
+            table.backgroundColor = .clear
+            table.selectionHighlightStyle = .none
+            table.intercellSpacing = NSSize(width: 0, height: 2)
+            table.rowHeight = 40
+            table.gridStyleMask = []
+            table.focusRingType = .none
+            table.allowsColumnSelection = false
+            let column = NSTableColumn(identifier: .init("message"))
+            column.resizingMask = .autoresizingMask
+            table.addTableColumn(column)
+            table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+            table.dataSource = coordinator
+            table.delegate = coordinator
+
+            let scroll = NSScrollView()
+            scroll.documentView = table
+            scroll.drawsBackground = false
+            scroll.contentView.drawsBackground = false
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.automaticallyAdjustsContentInsets = false
+            scroll.contentInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
+            scroll.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                coordinator, selector: #selector(ListCoordinator.scrolled),
+                name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+            coordinator.table = table
+            coordinator.scroll = scroll
+            return scroll
+        }
+    }
+
+    // MARK: - ListCoordinator
 
     @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    final class ListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         enum Row: Equatable {
             case day(String)
             case unread(Int)
@@ -111,6 +161,13 @@ struct MessageListView: NSViewRepresentable {
         /// Text cells kept alive: the table lets go of the ones it is not
         /// showing, and making one costs more than configuring it.
         private var spareTextCells: [NativeTextCell] = []
+
+        /// Shown again after another chat: the conversation learns whether
+        /// the end is on screen, as the table was left.
+        func activated(_ view: MessageListView) {
+            let bottom = atBottom
+            DispatchQueue.main.async { view.onBottomChange(bottom) }
+        }
 
         func update(_ view: MessageListView) {
             #if DEBUG

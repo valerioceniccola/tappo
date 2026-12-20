@@ -120,6 +120,12 @@ final class AppModel {
             }
         }
         // `-TappoWindowSnapshot <png>` draws the window to a file, chats and all.
+        // `-TappoOpenChats a,b,a`: opens these chats in turn, one a second, from the start.
+        if let list = UserDefaults.standard.string(forKey: "TappoOpenChats") {
+            for (i, id) in list.split(separator: ",").enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1 + Double(i)) { [weak self] in self?.selectedChatId = String(id) }
+            }
+        }
         if let path = UserDefaults.standard.string(forKey: "TappoWindowSnapshot") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 7) {
                 guard let view = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })?.contentView,
@@ -229,7 +235,8 @@ final class AppModel {
             CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
             FileHandle.standardError.write("  [idle at] \(idles.filter { $0 < 350 })\n".data(using: .utf8)!)
         }
-        selectedChatId = chats[n % min(10, chats.count)].id
+        let span = UserDefaults.standard.integer(forKey: "TappoBenchSpan")
+        selectedChatId = chats[n % min(span > 0 ? span : 10, chats.count)].id
         Bench.mark("set")
         // Two hops: the view update, layout and commit all happen in between.
         DispatchQueue.main.async {
