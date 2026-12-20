@@ -362,21 +362,6 @@ impl TappoCore {
         Ok(())
     }
 
-    /// Asks the phone again for the latest messages of a chat. They come
-    /// back with what the first sync of this Mac may have missed, such as
-    /// which of them are pinned; the rest is already here and stays as is.
-    pub fn request_recent_history(&self, chat_id: String, count: i32) -> Result<(), CoreError> {
-        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
-        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
-        let Some((id, from_me, ts)) = self.inner.store.lock().unwrap().newest_message(&chat_id)? else { return Ok(()) };
-        self.rt.spawn(async move {
-            if let Err(e) = client.fetch_message_history(&jid, &id, from_me, ts * 1000, count).await {
-                log(&format!("recent history request failed: {e}"));
-            }
-        });
-        Ok(())
-    }
-
     /// Applies a chat-list action here at once, then syncs it to the phone.
     pub fn chat_action(&self, chat_id: String, action: ChatAction) -> Result<(), CoreError> {
         let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;

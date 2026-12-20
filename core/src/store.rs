@@ -1030,17 +1030,6 @@ impl Store {
             .optional()
     }
 
-    /// The newest message of a chat, as an anchor for asking the phone.
-    pub fn newest_message(&self, chat_id: &str) -> rusqlite::Result<Option<(String, bool, i64)>> {
-        self.conn
-            .query_row(
-                "SELECT id, from_me, ts FROM messages WHERE chat_id = ?1 ORDER BY ts DESC LIMIT 1",
-                [chat_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-    }
-
     /// Removes a chat's messages; with `remove_chat`, the chat too.
     pub fn clear_chat(&self, chat_id: &str, remove_chat: bool) -> rusqlite::Result<()> {
         self.conn.execute("DELETE FROM messages WHERE chat_id = ?1", [chat_id])?;

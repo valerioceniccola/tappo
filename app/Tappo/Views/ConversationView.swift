@@ -356,8 +356,6 @@ struct ConversationView: View {
     }
 
     /// Pinned messages now; group members from the network, then cached.
-    private static var refreshed = Set<String>()
-
     private func loadExtras() {
         let current = chatId, pinCore = model.core
         if !pinned.isEmpty { pinned = [] }
@@ -368,12 +366,6 @@ struct ConversationView: View {
         }
         if model.connection == .connected {
             model.core?.subscribePresence(chatId: chatId)
-            // Once per chat and launch: the phone sends the latest messages
-            // again, with the pins this Mac's first sync may have missed.
-            if Self.refreshed.insert(chatId).inserted {
-                let core = model.core, id = chatId
-                DispatchQueue.global(qos: .utility).async { try? core?.requestRecentHistory(chatId: id, count: 50) }
-            }
         }
         guard chatId.hasSuffix("@g.us") else { return }
         let id = chatId, core = model.core
