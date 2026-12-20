@@ -367,6 +367,24 @@ final class AppModel {
         }
     }
 
+    /// A GIF from the "@gif" panel, sent as WhatsApp sends GIFs.
+    func send(gif: Giphy.Gif, in chatId: String) {
+        let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
+        replyingTo = nil
+        let core = core
+        Task.detached(priority: .userInitiated) {
+            guard let media = await Giphy.outgoing(gif) else {
+                await MainActor.run { NSSound.beep() }
+                return
+            }
+            do {
+                try core?.sendMedia(chatId: chatId, media: media, replyToId: reply)
+            } catch {
+                await MainActor.run { NSSound.beep() }
+            }
+        }
+    }
+
     func send(voice: VoiceRecorder.Recording, in chatId: String) {
         let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
         replyingTo = nil

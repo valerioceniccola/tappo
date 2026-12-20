@@ -506,6 +506,17 @@ struct ComposerView: View {
     /// The word whose suggestion was closed with Esc: not offered again.
     @State private var dismissedToken: String?
     @State private var suggestionIndex = 0
+    @State private var gifs: [Giphy.Gif] = []
+    @State private var gifIndex = 0
+
+    private var gifQuery: String? { attachments.isEmpty && model.editing == nil ? GifPanel.query(in: draft) : nil }
+
+    private func sendGif(_ gif: Giphy.Gif) {
+        guard let chatId = model.selectedChatId else { return }
+        model.send(gif: gif, in: chatId)
+        draft = ""
+        gifs = []
+    }
     @ObservedObject private var recorder = VoiceRecorder.shared
 
     private var suggestions: [String] {
@@ -642,22 +653,39 @@ struct ComposerView: View {
                     .onKeyPress(.return, phases: .down) { press in
                         // Shift/Option-Return become new lines in ConversationView's key monitor.
                         if !press.modifiers.isDisjoint(with: [.shift, .option]) { return .ignored }
+                        if gifQuery != nil {
+                            if gifs.indices.contains(gifIndex) { sendGif(gifs[gifIndex]) }
+                            return .handled
+                        }
                         if acceptSuggestion() { return .handled }
                         send()
                         return .handled
                     }
                     .onKeyPress(.tab) { acceptSuggestion() ? .handled : .ignored }
                     .onKeyPress(.leftArrow) {
+                        if gifQuery != nil, !gifs.isEmpty {
+                            gifIndex = max(0, gifIndex - 1)
+                            return .handled
+                        }
                         guard suggestions.count > 1 else { return .ignored }
                         suggestionIndex = max(0, suggestionIndex - 1)
                         return .handled
                     }
                     .onKeyPress(.rightArrow) {
+                        if gifQuery != nil, !gifs.isEmpty {
+                            gifIndex = min(gifs.count - 1, gifIndex + 1)
+                            return .handled
+                        }
                         guard suggestions.count > 1 else { return .ignored }
                         suggestionIndex = min(suggestions.count - 1, suggestionIndex + 1)
                         return .handled
                     }
                     .onKeyPress(.escape) {
+                        if gifQuery != nil {
+                            draft = ""
+                            gifs = []
+                            return .handled
+                        }
                         if !suggestions.isEmpty {
                             dismissedToken = EmojiSuggestions.token(draft)
                             return .handled
@@ -678,13 +706,21 @@ struct ComposerView: View {
                     .onChange(of: draft) { _, new in
                         suggestionIndex = 0
                         if EmojiSuggestions.token(new) != dismissedToken { dismissedToken = nil }
+                        // No "sta scrivendo" while searching GIFs.
+                        if GifPanel.query(in: new) != nil { return }
                         if !new.isEmpty, model.editing == nil, let chatId = model.selectedChatId { model.userTyped(in: chatId) }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 18).fill(Palette.incoming))
+                    .overlay(alignment: .bottom) {
+                        if let query = gifQuery {
+                            GifPanel(query: query, results: $gifs, selected: $gifIndex, onPick: sendGif)
+                                .offset(y: -50)
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
-                        if !suggestions.isEmpty {
+                        if gifQuery == nil, !suggestions.isEmpty {
                             suggestionBar.offset(y: -48).fixedSize()
                         }
                     }

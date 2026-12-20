@@ -32,6 +32,7 @@ private struct GeneralSettings: View {
                 }
             }
             WallpaperSettings()
+            GiphyKeyField()
             Text("Invio manda il messaggio, Maiuscole-Invio va a capo.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -163,6 +164,24 @@ private struct AccountSettings: View {
         case .disconnected: "Non connesso"
         case .waitingForPairing: "Da collegare"
         case .loggedOut: "Scollegato"
+        }
+    }
+}
+
+/// The user's own GIPHY key for "@gif", kept in the Keychain.
+private struct GiphyKeyField: View {
+    @State private var key = Giphy.key ?? ""
+
+    var body: some View {
+        LabeledContent("Chiave GIPHY") {
+            VStack(alignment: .leading, spacing: 4) {
+                SecureField("Incolla la chiave API", text: $key)
+                    .onSubmit { Giphy.key = key }
+                    .onChange(of: key) { _, new in Giphy.key = new }
+                Text("Scrivi \"@gif\" e una parola nella chat per cercare le GIF. La chiave è gratuita su developers.giphy.com e resta nel Portachiavi del Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }
