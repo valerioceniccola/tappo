@@ -28,16 +28,16 @@ enum AppTheme: String, CaseIterable, Identifiable {
 /// Colors from the mockup: charcoal list, near-black conversation, dark green
 /// for own messages, an accent green lightened enough to read on dark.
 enum Palette {
-    static let accent = Color(light: .init(red: 0.05, green: 0.50, blue: 0.36),
-                              dark: .init(red: 0.33, green: 0.80, blue: 0.58))
-    static let outgoing = Color(light: .init(red: 0.85, green: 0.96, blue: 0.88),
-                                dark: .init(red: 0.08, green: 0.33, blue: 0.25))
-    static let incoming = Color(light: .white,
-                                dark: .init(red: 0.17, green: 0.18, blue: 0.19))
-    static let conversationBackground = Color(light: .init(red: 0.94, green: 0.93, blue: 0.91),
-                                              dark: .init(red: 0.07, green: 0.07, blue: 0.08))
-    static let readTicks = Color(light: .init(red: 0.10, green: 0.55, blue: 0.85),
-                                 dark: .init(red: 0.45, green: 0.75, blue: 1.0))
+    static let accent = Color(light: NSColor(srgbRed: 0.05, green: 0.50, blue: 0.36, alpha: 1),
+                              dark: NSColor(srgbRed: 0.33, green: 0.80, blue: 0.58, alpha: 1))
+    static let outgoing = Color(light: NSColor(srgbRed: 0.85, green: 0.96, blue: 0.88, alpha: 1),
+                                dark: NSColor(srgbRed: 0.08, green: 0.33, blue: 0.25, alpha: 1))
+    static let incoming = Color(light: NSColor.white,
+                                dark: NSColor(srgbRed: 0.17, green: 0.18, blue: 0.19, alpha: 1))
+    static let conversationBackground = Color(light: NSColor(srgbRed: 0.94, green: 0.93, blue: 0.91, alpha: 1),
+                                              dark: NSColor(srgbRed: 0.07, green: 0.07, blue: 0.08, alpha: 1))
+    static let readTicks = Color(light: NSColor(srgbRed: 0.10, green: 0.55, blue: 0.85, alpha: 1),
+                                 dark: NSColor(srgbRed: 0.45, green: 0.75, blue: 1.0, alpha: 1))
 
     /// A stable, muted color per contact, for avatars and group sender names.
     static func tint(for id: String) -> Color {
