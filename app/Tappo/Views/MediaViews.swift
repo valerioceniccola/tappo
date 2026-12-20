@@ -160,6 +160,7 @@ struct VisualMediaView: View {
     @State private var preview: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var activeState
+    @Environment(\.messageMenu) private var messageMenu
 
     private var isSticker: Bool { message.kind == .sticker }
     private var isVideo: Bool { message.kind == .video }
@@ -192,6 +193,12 @@ struct VisualMediaView: View {
         .contextMenu {
             Button("Apri") { open() }
             Button("Salva nei Download") { Task { await saveToDownloads() } }
+            // The message's own menu too (reply, react, delete…): a right
+            // click on the photo used to offer only the two above.
+            if let messageMenu {
+                Divider()
+                messageMenu(message)
+            }
         }
     }
 
@@ -818,5 +825,18 @@ struct AudioMessageView: View {
                 DispatchQueue.global(qos: .utility).async { core.markPlayed(chatId: chatId, messageId: id) }
             }
         }
+    }
+}
+
+/// The message menu a photo adds to its own right-click menu: set by the
+/// bubble or the album around it.
+private struct MessageMenuKey: EnvironmentKey {
+    static let defaultValue: ((ChatMessage) -> AnyView)? = nil
+}
+
+extension EnvironmentValues {
+    var messageMenu: ((ChatMessage) -> AnyView)? {
+        get { self[MessageMenuKey.self] }
+        set { self[MessageMenuKey.self] = newValue }
     }
 }

@@ -352,15 +352,18 @@ struct ConversationView: View {
             }
         }
         .confirmationDialog(
-            "Eliminare il messaggio?",
-            isPresented: Binding(get: { model.deleting?.chatId == chatId }, set: { if !$0 { model.deleting = nil } }),
+            model.deletingAlong.isEmpty ? "Eliminare il messaggio?" : "Eliminare l'album (\(model.deletingAlong.count + 1) foto)?",
+            isPresented: Binding(get: { model.deleting?.chatId == chatId },
+                                 set: { if !$0 { model.deleting = nil; model.deletingAlong = [] } }),
             presenting: model.deleting
         ) { message in
-            if message.fromMe && !message.deleted
-                && Date().timeIntervalSince1970 - TimeInterval(message.timestamp) < 60 * 3600 {
-                Button("Elimina per tutti", role: .destructive) { model.delete(message, forEveryone: true) }
+            // An album goes as a whole: one delete for each of its photos.
+            let all = [message] + model.deletingAlong
+            if all.allSatisfy({ $0.fromMe && !$0.deleted
+                && Date().timeIntervalSince1970 - TimeInterval($0.timestamp) < 60 * 3600 }) {
+                Button("Elimina per tutti", role: .destructive) { for m in all { model.delete(m, forEveryone: true) } }
             }
-            Button("Elimina per me", role: .destructive) { model.delete(message, forEveryone: false) }
+            Button("Elimina per me", role: .destructive) { for m in all { model.delete(m, forEveryone: false) } }
             Button("Annulla", role: .cancel) {}
         } message: { _ in
             Text("\"Elimina per me\" lo toglie solo da questo Mac.")

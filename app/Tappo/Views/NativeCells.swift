@@ -278,7 +278,9 @@ enum NativeBubble {
         let top: CGFloat = showSender ? 1 : 0
         // Measured on Messages: 10 pt over the capitals, 9 under the
         // baseline, so the line sits in the optical middle.
-        var y: CGFloat = top + 5
+        // 1 pt less above than below: the line box keeps the descender's
+        // room under the text, and with equal margins the words sat low.
+        var y: CGFloat = top + 4
         if senderText != nil {
             l.sender = NSRect(x: 12, y: y, width: inner, height: senderSize.height)
             y += senderSize.height + 4
@@ -330,7 +332,7 @@ enum NativeBubble {
         l.body = NSRect(x: 9, y: y, width: finalInner + 4, height: bodyHeight)
         y += bodyHeight
         // One line: 26 pt like Messages (owner's screenshot, 2x).
-        y += l.metaOwnLine ? metaSize.height + 4 : 5
+        y += l.metaOwnLine ? metaSize.height + 4 : 6
         let outer = finalInner + 24
         let x = m.fromMe ? width - 16 - outer : 16
         l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
@@ -581,7 +583,7 @@ final class NativeTextCell: NSTableCellView {
             menu.addItem(BlockMenuItem("Modifica") { model.editing = m })
         }
         menu.addItem(.separator())
-        menu.addItem(BlockMenuItem("Elimina…") { model.deleting = m })
+        menu.addItem(BlockMenuItem("Elimina…") { model.deletingAlong = []; model.deleting = m })
         return menu
     }
 }

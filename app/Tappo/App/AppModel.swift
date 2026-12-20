@@ -54,6 +54,8 @@ final class AppModel {
     var editing: ChatMessage?
     /// A message waiting for "Elimina per tutti / per me".
     var deleting: ChatMessage?
+    /// The rest of an album deleted with `deleting`: one revoke each.
+    var deletingAlong: [ChatMessage] = []
     /// The message whose "forward to…" sheet is open.
     var forwarding: ChatMessage?
     /// Photos and videos open in the in-app viewer.

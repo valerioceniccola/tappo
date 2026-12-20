@@ -21,36 +21,8 @@ struct MessageBubble: View {
 
     static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
-    var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            if message.fromMe { hoverActions }
-            VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -10) {
-                bubble.background(PopoverAnchor(box: bubbleAnchor))
-                if !message.reactions.isEmpty {
-                    ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
-                        .padding(.horizontal, 10)
-                        .background(PopoverAnchor(box: reactionsAnchor))
-                        .contentShape(Capsule())
-                        .onTapGesture { showWhoReacted() }
-                }
-            }
-            if !message.fromMe { hoverActions }
-        }
-        // Bubbles hug their text, up to about 70% of the conversation width.
-        .modifier(BubbleWidth(fromMe: message.fromMe))
-        .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
-        .padding(.top, showSender ? 6 : 0)
-        .padding(.bottom, message.reactions.isEmpty ? 0 : 4)
-        .onHover { inside in
-            if inside { NotificationCenter.default.post(name: .bubbleHover, object: message.id) }
-            withAnimation(.easeOut(duration: 0.12)) { hovering = inside }
-        }
-        // One bubble at a time: scrolling moves bubbles under a still mouse
-        // and they never hear that it left.
-        .onReceive(NotificationCenter.default.publisher(for: .bubbleHover)) { note in
-            if hovering, note.object as? String != message.id, !pickerShown { hovering = false }
-        }
-        .contextMenu {
+    @ViewBuilder
+    private var menuItems: some View {
             if !message.deleted {
                 Menu("Reagisci") {
                     ForEach(Self.quickReactions, id: \.self) { emoji in
@@ -90,9 +62,42 @@ struct MessageBubble: View {
                     Button("Modifica") { model.editing = message }
                 }
                 Divider()
-                Button("Elimina…", role: .destructive) { model.deleting = message }
+                Button("Elimina…", role: .destructive) { model.deletingAlong = []; model.deleting = message }
             }
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            if message.fromMe { hoverActions }
+            VStack(alignment: message.fromMe ? .trailing : .leading, spacing: -10) {
+                bubble.background(PopoverAnchor(box: bubbleAnchor))
+                if !message.reactions.isEmpty {
+                    ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
+                        .padding(.horizontal, 10)
+                        .background(PopoverAnchor(box: reactionsAnchor))
+                        .contentShape(Capsule())
+                        .onTapGesture { showWhoReacted() }
+                }
+            }
+            if !message.fromMe { hoverActions }
         }
+        // Bubbles hug their text, up to about 70% of the conversation width.
+        .modifier(BubbleWidth(fromMe: message.fromMe))
+        .frame(maxWidth: .infinity, alignment: message.fromMe ? .trailing : .leading)
+        .padding(.top, showSender ? 6 : 0)
+        .padding(.bottom, message.reactions.isEmpty ? 0 : 4)
+        .onHover { inside in
+            if inside { NotificationCenter.default.post(name: .bubbleHover, object: message.id) }
+            withAnimation(.easeOut(duration: 0.12)) { hovering = inside }
+        }
+        // One bubble at a time: scrolling moves bubbles under a still mouse
+        // and they never hear that it left.
+        .onReceive(NotificationCenter.default.publisher(for: .bubbleHover)) { note in
+            if hovering, note.object as? String != message.id, !pickerShown { hovering = false }
+        }
+        .contextMenu { menuItems }
+        // A right click on a photo in the bubble gets these too.
+        .environment(\.messageMenu, { _ in AnyView(menuItems) })
     }
 
     /// WhatsApp allows editing our text messages for 15 minutes.

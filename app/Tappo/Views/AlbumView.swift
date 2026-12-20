@@ -53,6 +53,10 @@ struct AlbumView: View {
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 12).fill(last.fromMe ? Palette.outgoing : Palette.incoming))
         .frame(maxWidth: .infinity, alignment: last.fromMe ? .trailing : .leading)
+        // Right click anywhere on the album: the message menu, for the
+        // photo under the mouse and for the whole album.
+        .environment(\.messageMenu, { m in AnyView(menu(for: m)) })
+        .contextMenu { menu(for: nil) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Album di \(messages.count) foto")
     }
@@ -79,6 +83,32 @@ struct AlbumView: View {
                 }
         } else {
             Color.clear.frame(width: Self.tile, height: Self.tile)
+        }
+    }
+
+    /// Reply, react, forward, star and delete; for one photo when given,
+    /// else for the album (its last photo stands for it, as in WhatsApp).
+    @ViewBuilder
+    private func menu(for photo: ChatMessage?) -> some View {
+        let m = photo ?? last
+        Menu("Reagisci") {
+            ForEach(MessageBubble.quickReactions, id: \.self) { emoji in
+                Button(m.myReaction == emoji ? "\(emoji) ✓" : emoji) { model.react(to: m, with: emoji) }
+            }
+        }
+        Button("Rispondi") { model.replyingTo = m }
+        Button("Inoltra…") { model.forwarding = m }
+        Button(m.starred ? "Rimuovi da importanti" : "Segna come importante") { model.star(m, !m.starred) }
+        Divider()
+        if photo != nil {
+            Button("Elimina questa foto…", role: .destructive) {
+                model.deletingAlong = []
+                model.deleting = m
+            }
+        }
+        Button("Elimina l'album…", role: .destructive) {
+            model.deletingAlong = Array(messages.dropFirst())
+            model.deleting = messages[0]
         }
     }
 
