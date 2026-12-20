@@ -92,6 +92,7 @@ pub struct ChatMeta {
     pub muted_until: Option<i64>,
     pub archived: Option<bool>,
     pub last_ts: Option<i64>,
+    pub hidden: Option<bool>,
 }
 
 impl Store {
@@ -171,6 +172,14 @@ impl Store {
             "CREATE INDEX IF NOT EXISTS aliases_by_canonical ON aliases (canonical);
              CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
+        // Added after the first schema: community parent groups, which have
+        // no conversation of their own, are kept but not listed.
+        let has_hidden: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('chats') WHERE name = 'hidden'")?
+            .exists([])?;
+        if !has_hidden {
+            conn.execute_batch("ALTER TABLE chats ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;")?;
+        }
         Ok(Self { conn })
     }
 
@@ -258,6 +267,12 @@ impl Store {
             self.conn.execute(
                 "UPDATE chats SET archived = ?2 WHERE id = ?1",
                 params![meta.id, archived],
+            )?;
+        }
+        if let Some(hidden) = meta.hidden {
+            self.conn.execute(
+                "UPDATE chats SET hidden = ?2 WHERE id = ?1",
+                params![meta.id, hidden],
             )?;
         }
         if let Some(ts) = meta.last_ts {
@@ -450,7 +465,7 @@ impl Store {
     fn chat_select() -> String {
         format!(
             "SELECT id, name, is_group, last_ts, last_preview, last_from_me, unread, pinned,
-                    muted_until, archived, last_status
+                    muted_until, archived, last_status, hidden
              FROM (SELECT c.*,
                           CASE WHEN c.is_group THEN COALESCE(NULLIF(c.title, ''), {name})
                           -- One-to-one: the address-book name wins; a title that is
@@ -489,7 +504,7 @@ impl Store {
 
     pub fn chats(&self, archived: bool, query: Option<&str>, now: i64) -> rusqlite::Result<Vec<ChatSummary>> {
         let sql = format!(
-            "{} WHERE archived = ?1 AND last_ts > 0
+            "{} WHERE archived = ?1 AND last_ts > 0 AND hidden = 0
                AND (?2 IS NULL OR COALESCE(name, id) LIKE '%' || ?2 || '%')
              ORDER BY pinned DESC, last_ts DESC",
             Self::chat_select()
@@ -606,6 +621,17 @@ impl Store {
         }
         out.push_str(rest);
         out
+    }
+
+    /// The oldest stored message of a chat: (id, from_me, unix seconds).
+    pub fn oldest_message(&self, chat_id: &str) -> rusqlite::Result<Option<(String, bool, i64)>> {
+        self.conn
+            .query_row(
+                "SELECT id, from_me, ts FROM messages WHERE chat_id = ?1 ORDER BY ts ASC LIMIT 1",
+                [chat_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
     }
 
     /// Removes a chat's messages; with `remove_chat`, the chat too.

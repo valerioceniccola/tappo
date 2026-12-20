@@ -19,6 +19,8 @@ struct ConversationView: View {
     @State private var atBottom = true
     @State private var unseen = 0
     @State private var pendingAnchor: String?
+    @State private var askedPhone = false
+    @State private var phoneGaveUp = false
 
     var body: some View {
         let chat = model.selectedChat
@@ -52,6 +54,21 @@ struct ConversationView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
+                }
+                .overlay {
+                    if loaded && messages.isEmpty {
+                        VStack(spacing: 8) {
+                            if askedPhone && !phoneGaveUp {
+                                ProgressView().controlSize(.small)
+                                Text("Carico i messaggi dal telefono…")
+                            } else {
+                                Image(systemName: "bubble.left.and.bubble.right").font(.title2)
+                                Text("Nessun messaggio su questo Mac")
+                                Button("Chiedi al telefono") { askPhone() }
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+                    }
                 }
                 .defaultScrollAnchor(.bottom)
                 // Shown only once the first page is in, so opening a chat
@@ -138,13 +155,31 @@ struct ConversationView: View {
         if !loaded {
             // Let the first layout settle at the bottom before showing it.
             DispatchQueue.main.async { loaded = true }
+            // WhatsApp's first sync skips many chats: ask the phone for them.
+            if messages.count < 15 { askPhone() }
         }
+    }
+
+    /// Asks the phone for older messages; they show up when they arrive.
+    private func askPhone() {
+        guard !askedPhone || phoneGaveUp else { return }
+        askedPhone = true
+        phoneGaveUp = false
+        let core = model.core, id = chatId
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? core?.requestHistory(chatId: id, count: 50)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { phoneGaveUp = true }
     }
 
     private func loadOlder() {
         guard let oldest = messages.first else { return }
         let page = (try? model.core?.messages(chatId: chatId, beforeTimestamp: oldest.timestamp, limit: pageSize)) ?? []
-        if page.count < Int(pageSize) { hasOlder = false }
+        if page.count < Int(pageSize) {
+            hasOlder = false
+            // Nothing older here: the phone may still have it.
+            askPhone()
+        }
         // Messages sharing the boundary second may come back again.
         let known = Set(messages.map(\.id))
         let fresh = page.filter { !known.contains($0.id) }

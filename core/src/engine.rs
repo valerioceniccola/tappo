@@ -174,6 +174,30 @@ impl TappoCore {
         Ok(path.to_string_lossy().into_owned())
     }
 
+    /// Asks the phone for older messages of a chat (before the oldest one
+    /// stored here, or the latest ones if there are none). They arrive later
+    /// as a history sync and show up through `on_messages_changed`.
+    pub fn request_history(&self, chat_id: String, count: i32) -> Result<(), CoreError> {
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        let oldest = self.inner.store.lock().unwrap().oldest_message(&chat_id)?;
+        let (id, from_me, ts) = oldest.unwrap_or((String::new(), false, now()));
+        self.rt.spawn(async move {
+            // Right after launch the connection may not be up yet: retry a bit.
+            for attempt in 0..8 {
+                match client.fetch_message_history(&jid, &id, from_me, ts * 1000, count).await {
+                    Ok(_) => return,
+                    Err(e) if attempt < 7 => {
+                        log(&format!("history request retry: {e}"));
+                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    }
+                    Err(e) => log(&format!("history request failed: {e}")),
+                }
+            }
+        });
+        Ok(())
+    }
+
     /// Applies a chat-list action here at once, then syncs it to the phone.
     pub fn chat_action(&self, chat_id: String, action: ChatAction) -> Result<(), CoreError> {
         let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
@@ -532,10 +556,12 @@ impl Inner {
         {
             let store = self.store.lock().unwrap();
             for g in groups {
+                let parent = g.is_parent_group();
                 let _ = store.upsert_chat(&ChatMeta {
                     id: g.id.to_non_ad_string(),
                     title: g.subject,
                     is_group: true,
+                    hidden: Some(parent),
                     ..Default::default()
                 });
             }
@@ -647,6 +673,7 @@ impl Inner {
 
     fn on_history_sync(&self, sync: &LazyHistorySync) {
         let mut stream = sync.stream();
+        let mut touched = Vec::new();
         loop {
             let conv = match stream.next_conversation() {
                 Ok(Some(conv)) => conv,
@@ -656,6 +683,7 @@ impl Inner {
                     break;
                 }
             };
+            touched.push(conv.id.clone());
             self.store_conversation(conv);
         }
         if let Ok(rest) = stream.remainder() {
@@ -677,6 +705,11 @@ impl Inner {
             self.listener.on_sync_progress(p.min(100));
         }
         self.listener.on_chats_changed();
+        // An open chat reloads when its history arrives (e.g. on demand).
+        for id in touched {
+            let canonical = self.store.lock().unwrap().canonical(&id);
+            self.listener.on_messages_changed(canonical);
+        }
     }
 
     fn store_conversation(&self, conv: wa::Conversation) {
@@ -768,6 +801,7 @@ impl Inner {
             muted_until: conv.mute_end_time.map(|t| to_secs(t as i64)),
             archived: conv.archived,
             last_ts: conv.conversation_timestamp.or(conv.last_msg_timestamp).map(|t| t as i64),
+            hidden: None,
         });
         let _ = store.commit();
     }

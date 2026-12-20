@@ -519,7 +519,7 @@ struct AudioMessageView: View {
                     }
                 }
             }
-            if message.kind == .voice {
+            if message.kind == .voice && !isCurrent {
                 Image(systemName: "mic.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(message.fromMe ? Color.secondary : Palette.accent)
@@ -537,14 +537,16 @@ struct AudioMessageView: View {
     @ViewBuilder
     private var waveform: some View {
         if let samples = info.waveform, !samples.isEmpty {
-            HStack(alignment: .center, spacing: 1.5) {
-                ForEach(Array(samples.enumerated()), id: \.offset) { index, value in
-                    let played = Double(index) / Double(samples.count) < progress
+            let bars = Self.resample(samples, to: 30)
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(Array(bars.enumerated()), id: \.offset) { index, value in
+                    let played = Double(index) / Double(bars.count) < progress
                     Capsule()
                         .fill(played ? Palette.accent : Color.secondary.opacity(0.55))
-                        .frame(height: max(3, 22 * CGFloat(min(value, 100)) / 100))
+                        .frame(width: 3, height: max(3, 22 * value))
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.secondary.opacity(0.35)).frame(height: 3)
@@ -554,6 +556,20 @@ struct AudioMessageView: View {
                 .frame(height: 3)
             }
             .frame(maxHeight: .infinity)
+        }
+    }
+
+    /// Averages the 64 samples into `count` bars, 0…1, with a square-root
+    /// curve so quiet notes still show their shape.
+    static func resample(_ samples: Data, to count: Int) -> [CGFloat] {
+        let values = samples.map { CGFloat(min($0, 100)) / 100 }
+        let peak = max(values.max() ?? 1, 0.01)
+        return (0..<count).map { i in
+            let start = i * values.count / count
+            let end = max(start + 1, (i + 1) * values.count / count)
+            let slice = values[start..<min(end, values.count)]
+            let mean = slice.reduce(0, +) / CGFloat(max(slice.count, 1))
+            return (mean / peak).squareRoot()
         }
     }
 
