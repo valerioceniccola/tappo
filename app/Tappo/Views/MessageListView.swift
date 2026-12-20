@@ -363,7 +363,7 @@ struct MessageListView: NSViewRepresentable {
                                   onReply: { onReply(message) })
                         .id(message.id)
                         .environment(\.pinnedIds, pinnedIds)
-                        .environment(\.jumpToMessage, parent.onJump)
+                        .environment(\.jumpToMessage, JumpAction(run: parent.onJump))
                         .environment(\.bubbleMaxWidth, max((width - 32) * 0.7, 120))
                         .padding(.horizontal, 16)
                         .frame(width: width)

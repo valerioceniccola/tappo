@@ -411,7 +411,7 @@ impl TappoCore {
                 let store = inner.store.lock().unwrap();
                 match result {
                     Ok(sent) => {
-                        let _ = store.confirm_sent(&chat_id, &temp_id, &sent.message_id.to_string());
+                        let _ = store.confirm_sent(&chat_id, &temp_id, sent.message_id.as_ref());
                     }
                     Err(e) => {
                         log(&format!("send failed: {e}"));
@@ -931,7 +931,7 @@ impl TappoCore {
                     let store = inner.store.lock().unwrap();
                     match result {
                         Ok(sent) => {
-                            let _ = store.confirm_sent(&target, &temp_id, &sent.message_id.to_string());
+                            let _ = store.confirm_sent(&target, &temp_id, sent.message_id.as_ref());
                         }
                         Err(e) => {
                             log(&format!("forward failed: {e}"));
@@ -1323,11 +1323,10 @@ impl Inner {
                     reply_sender_id: c.reply_sender.map(|s| store.canonical(&s)),
                     raw: Some(convert::stored_raw(&m.message)),
                 };
-                if let Some(secret) = convert::message_secret(&m.message) {
-                    if msg.kind == MessageKind::Poll {
+                if let Some(secret) = convert::message_secret(&m.message)
+                    && msg.kind == MessageKind::Poll {
                         let _ = store.set_poll_secret(&chat_id, &msg.id, &secret);
                     }
-                }
                 if store.insert_message(&msg, true).unwrap_or(false) && !msg.from_me {
                     incoming = Some(msg);
                 }
@@ -1402,7 +1401,7 @@ impl Inner {
             let store = self.store.lock().unwrap();
             chat_id = store.canonical(&r.source.chat.to_non_ad_string());
             for id in &r.message_ids {
-                changed |= store.set_status(&chat_id, &id.to_string(), status).unwrap_or(false);
+                changed |= store.set_status(&chat_id, id.as_ref(), status).unwrap_or(false);
             }
         }
         if changed {

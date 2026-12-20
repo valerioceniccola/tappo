@@ -170,7 +170,7 @@ struct MessageBubble: View {
     }
 
     private var bubble: some View {
-        BubbleStack(spacing: 4, key: "\(message.id)|\(message.text?.count ?? 0)|\(message.edited)|\(message.reactions ?? "")|\(message.media?.cachedPath != nil)|\(textSize)") {
+        BubbleStack(spacing: 4, key: "\(message.id)|\(message.text?.count ?? 0)|\(message.edited)|\(message.reactions)|\(message.media?.cachedPath != nil)|\(textSize)") {
             if isGroup && showSender && !message.fromMe {
                 Text(senderLabel)
                     .font(.caption.weight(.semibold))
@@ -203,7 +203,7 @@ struct MessageBubble: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.15)))
                 .contentShape(Rectangle())
-                .onTapGesture { if let id = message.replyToId { jumpToMessage(id) } }
+                .onTapGesture { if let id = message.replyToId { jumpToMessage.run(id) } }
                 .help("Vai al messaggio")
             }
             if let link = message.linkPreview, !message.deleted {
@@ -453,7 +453,7 @@ extension EnvironmentValues {
     /// Messages pinned in the open chat (for the context menu).
     @Entry var pinnedIds: Set<String> = []
     /// Brings a message of the open chat into view (a quote was clicked).
-    @Entry var jumpToMessage: (String) -> Void = { _ in }
+    @Entry var jumpToMessage = JumpAction { _ in }
 }
 
 /// Selectable text costs a text layout manager per message, a good part of
@@ -507,4 +507,11 @@ private struct ReactionsCapsule: View {
         }
         return order.map { ($0, counts[$0]!) }
     }
+}
+
+/// "Go to this message", for the environment: always equal, so passing a
+/// new one down does not redraw every bubble.
+struct JumpAction: Equatable {
+    let run: (String) -> Void
+    static func == (a: JumpAction, b: JumpAction) -> Bool { true }
 }

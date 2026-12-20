@@ -196,62 +196,6 @@ fn first_line(text: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn contact_cards_and_locations() {
-        let card = contact_card(None, Some("BEGIN:VCARD\nVERSION:3.0\nFN:Mario Rossi\nitem1.TEL;waid=393331234567:+39 333 123 4567\nTEL;TYPE=HOME:06 1234\nEND:VCARD"));
-        assert_eq!(card.name, "Mario Rossi");
-        assert_eq!(card.phones, vec!["+39 333 123 4567", "06 1234"]);
-
-        let mut m = wa::Message::default();
-        let mut l = wa::message::LocationMessage::default();
-        l.degrees_latitude = Some(41.9);
-        l.degrees_longitude = Some(12.5);
-        l.name = Some("Colosseo".into());
-        m.location_message = whatsapp_rust::waproto::protobuf::MessageField::some(l);
-        let e = extra(&m).unwrap();
-        assert_eq!((e.latitude, e.longitude, e.place_name.as_deref()), (Some(41.9), Some(12.5), Some("Colosseo")));
-        assert!(!e.view_once);
-
-        let mut img = wa::message::ImageMessage::default();
-        img.view_once = Some(true);
-        let mut m = wa::Message::default();
-        m.image_message = whatsapp_rust::waproto::protobuf::MessageField::some(img);
-        assert!(extra(&m).unwrap().view_once);
-    }
-
-    use super::*;
-
-    #[test]
-    fn plain_text() {
-        let p = parse(&wa::Message::text("ciao"));
-        assert_eq!(
-            p,
-            Parsed::Content(Content { kind: MessageKind::Text, text: Some("ciao".into()), ..Default::default() })
-        );
-    }
-
-    #[test]
-    fn reply_keeps_quoted_preview() {
-        let quoted = wa::Message::text("domanda?");
-        let ctx = whatsapp_rust::wacore::proto_helpers::build_quote_context("ID1", "1@s.whatsapp.net", &quoted);
-        let reply = wa::Message::text_with_context("risposta", ctx);
-        let Parsed::Content(c) = parse(&reply) else { panic!() };
-        assert_eq!(c.text.as_deref(), Some("risposta"));
-        assert_eq!(c.reply_to_id.as_deref(), Some("ID1"));
-        assert_eq!(c.reply_preview.as_deref(), Some("domanda?"));
-    }
-
-    #[test]
-    fn previews() {
-        assert_eq!(preview_text(MessageKind::Image, None), "📷 Foto");
-        assert_eq!(preview_text(MessageKind::Image, Some("mare")), "📷 Foto · mare");
-        assert_eq!(preview_text(MessageKind::Document, Some("fattura.pdf")), "📄 fattura.pdf");
-        assert_eq!(preview_text(MessageKind::Text, Some("riga 1\nriga 2")), "riga 1");
-    }
-}
-
 fn non_empty(b: &Option<Vec<u8>>) -> Option<Vec<u8>> {
     b.clone().filter(|b| !b.is_empty())
 }
@@ -307,8 +251,7 @@ pub fn details(message: &wa::Message) -> (Option<MediaInfo>, Option<LinkPreview>
             file_size: d.file_length.unwrap_or(0),
             ..Default::default()
         })
-    } else if let Some(s) = m.sticker_message.as_option() {
-        Some(MediaInfo {
+    } else { m.sticker_message.as_option().map(|s| MediaInfo {
             thumbnail: non_empty(&s.png_thumbnail),
             width: s.width.unwrap_or(0),
             height: s.height.unwrap_or(0),
@@ -316,10 +259,7 @@ pub fn details(message: &wa::Message) -> (Option<MediaInfo>, Option<LinkPreview>
             file_size: s.file_length.unwrap_or(0),
             is_animated_sticker: s.is_animated == Some(true),
             ..Default::default()
-        })
-    } else {
-        None
-    };
+        }) };
     let link = m.extended_text_message.as_option().and_then(|e| {
         let url = e.matched_text.clone().filter(|u| !u.is_empty())?;
         if e.title.as_deref().unwrap_or_default().is_empty() && e.description.as_deref().unwrap_or_default().is_empty() {
@@ -373,11 +313,10 @@ pub fn stored_raw(message: &wa::Message) -> Vec<u8> {
 pub fn message_secret(message: &wa::Message) -> Option<Vec<u8>> {
     let mut current = message;
     for _ in 0..4 {
-        if let Some(secret) = current.message_context_info.as_option().and_then(|c| c.message_secret.clone()) {
-            if !secret.is_empty() {
+        if let Some(secret) = current.message_context_info.as_option().and_then(|c| c.message_secret.clone())
+            && !secret.is_empty() {
                 return Some(secret);
             }
-        }
         match current.device_sent_message.as_option().and_then(|d| d.message.as_option()) {
             Some(inner) => current = inner,
             None => break,
@@ -438,4 +377,60 @@ fn contact_card(display: Option<&str>, vcard: Option<&str>) -> ContactCard {
         }
     }
     ContactCard { name, phones }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn contact_cards_and_locations() {
+        let card = contact_card(None, Some("BEGIN:VCARD\nVERSION:3.0\nFN:Mario Rossi\nitem1.TEL;waid=393331234567:+39 333 123 4567\nTEL;TYPE=HOME:06 1234\nEND:VCARD"));
+        assert_eq!(card.name, "Mario Rossi");
+        assert_eq!(card.phones, vec!["+39 333 123 4567", "06 1234"]);
+
+        let mut m = wa::Message::default();
+        let mut l = wa::message::LocationMessage::default();
+        l.degrees_latitude = Some(41.9);
+        l.degrees_longitude = Some(12.5);
+        l.name = Some("Colosseo".into());
+        m.location_message = whatsapp_rust::waproto::protobuf::MessageField::some(l);
+        let e = extra(&m).unwrap();
+        assert_eq!((e.latitude, e.longitude, e.place_name.as_deref()), (Some(41.9), Some(12.5), Some("Colosseo")));
+        assert!(!e.view_once);
+
+        let mut img = wa::message::ImageMessage::default();
+        img.view_once = Some(true);
+        let mut m = wa::Message::default();
+        m.image_message = whatsapp_rust::waproto::protobuf::MessageField::some(img);
+        assert!(extra(&m).unwrap().view_once);
+    }
+
+    use super::*;
+
+    #[test]
+    fn plain_text() {
+        let p = parse(&wa::Message::text("ciao"));
+        assert_eq!(
+            p,
+            Parsed::Content(Content { kind: MessageKind::Text, text: Some("ciao".into()), ..Default::default() })
+        );
+    }
+
+    #[test]
+    fn reply_keeps_quoted_preview() {
+        let quoted = wa::Message::text("domanda?");
+        let ctx = whatsapp_rust::wacore::proto_helpers::build_quote_context("ID1", "1@s.whatsapp.net", &quoted);
+        let reply = wa::Message::text_with_context("risposta", ctx);
+        let Parsed::Content(c) = parse(&reply) else { panic!() };
+        assert_eq!(c.text.as_deref(), Some("risposta"));
+        assert_eq!(c.reply_to_id.as_deref(), Some("ID1"));
+        assert_eq!(c.reply_preview.as_deref(), Some("domanda?"));
+    }
+
+    #[test]
+    fn previews() {
+        assert_eq!(preview_text(MessageKind::Image, None), "📷 Foto");
+        assert_eq!(preview_text(MessageKind::Image, Some("mare")), "📷 Foto · mare");
+        assert_eq!(preview_text(MessageKind::Document, Some("fattura.pdf")), "📄 fattura.pdf");
+        assert_eq!(preview_text(MessageKind::Text, Some("riga 1\nriga 2")), "riga 1");
+    }
 }

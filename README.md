@@ -21,13 +21,17 @@ I dati stanno in `~/Library/Application Support/Tappo`: `session.db` (chiavi del
 ## Cosa c'è
 
 - Collegamento con QR code
-- Lista chat con ricerca, filtri (Tutte, Non lette, Gruppi, Archiviate), chat fissate, silenziate e archiviate sincronizzate dal telefono
-- Conversazioni con risposte, reazioni, messaggi modificati ed eliminati, spunte di consegna e lettura
-- Invio di messaggi di testo e risposte
-- Notifiche, tema chiaro/scuro, dimensione del testo
+- Lista chat con ricerca, filtri (Tutte, Non lette, Gruppi, Archiviate), foto profilo, chat fissate, silenziate e archiviate sincronizzate dal telefono, "sta scrivendo…" al posto dell'anteprima
+- Conversazioni con risposte (clic sulla citazione per andare al messaggio), reazioni, inoltro, messaggi modificati ed eliminati, spunte di consegna e lettura, riga "N messaggi non letti", ricerca nella chat (⌘F)
+- Foto, video, GIF, sticker, documenti, anteprime dei link; note vocali e audio nel player interno
+- Sondaggi con i voti, posizioni (apre Mappe), contatti condivisi, avviso per i contenuti "visualizza una volta"
+- Eventi dei gruppi (chi entra, esce, cambia nome o immagine), membri nell'intestazione, messaggi fissati, messaggi importanti
+- Invio di testo, risposte, allegati (trascina, incolla o graffetta), GIF, note vocali; modifica ed eliminazione dei propri messaggi
+- Online, "sta scrivendo" e ultimo accesso, con interruttori di privacy
+- Sfondo delle chat, notifiche, tema chiaro/scuro, dimensione del testo
 - Memoria e spazio su disco in uso, scollegamento del Mac
 
-Per ora foto, video, vocali e documenti compaiono come etichetta: scaricarli e mostrarli è il prossimo passo.
+Lo stato dei controlli (cosa è verificato e cosa no) è in [docs/QA.md](docs/QA.md).
 
 ## Compilare
 
