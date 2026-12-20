@@ -609,12 +609,14 @@ private final class BubbleBackground: NSView {
             p.move(to: NSPoint(x: x0 + radius, y: y0))
             p.line(to: NSPoint(x: e - radius, y: y0))
             p.appendArc(withCenter: NSPoint(x: e - radius, y: y0 + radius), radius: radius, startAngle: 270, endAngle: 0)
-            p.line(to: NSPoint(x: e, y: b - radius))
+            // Straight down to just above the bottom: starting the hook at
+            // the corner's height drew a long wedge on a one-line bubble.
+            p.line(to: NSPoint(x: e, y: b - 4))
             // Messages' hook: down the side, out and below the bubble to a
             // small rounded tip, then back up into the bottom edge.
             let d = Self.tailDrop
             p.curve(to: NSPoint(x: e + w - 0.5, y: b + d - 0.3),
-                    controlPoint1: NSPoint(x: e, y: b - 3), controlPoint2: NSPoint(x: e + 1.5, y: b + d - 2))
+                    controlPoint1: NSPoint(x: e, y: b - 1), controlPoint2: NSPoint(x: e + 1.5, y: b + d - 2))
             p.curve(to: NSPoint(x: e - 9, y: b),
                     controlPoint1: NSPoint(x: e - 1, y: b + d - 0.5), controlPoint2: NSPoint(x: e - 5, y: b + 0.5))
             p.line(to: NSPoint(x: x0 + radius, y: b))
