@@ -18,6 +18,7 @@ VERSION="${1:?version, e.g. 0.2.0}"
 PUBLISH="${2:-}"
 BUILD_NUMBER="$(git rev-list --count HEAD)"
 IDENTITY="${TAPPO_SIGN_IDENTITY:-Developer ID Application}"
+TEAM="${TAPPO_TEAM:-$(security find-identity -v -p codesigning | grep "$IDENTITY" | head -1 | sed -E 's/.*\(([A-Z0-9]{10})\)".*/\1/')}"
 NOTARY_PROFILE="${TAPPO_NOTARY_PROFILE:-tappo-notary}"
 REPO="valerioceniccola/tappo"
 DIST="dist/$VERSION"
@@ -27,12 +28,22 @@ DIST="dist/$VERSION"
 xcodebuild -project app/Tappo.xcodeproj -scheme Tappo -configuration Release \
   -derivedDataPath build/release ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" TAPPO_PUBLIC=1 \
-  CODE_SIGN_IDENTITY="$IDENTITY" OTHER_CODE_SIGN_FLAGS="--timestamp" build
+  CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS="--timestamp" build
 
 APP=build/release/Build/Products/Release/Tappo.app
 if [ -e "$APP/Contents/Resources/AppIcon.icns" ] || [ -e "$APP/Contents/Resources/ChatPattern.png" ]; then
   echo "Local assets in a public build: stop." >&2; exit 1
 fi
+# Sparkle's helpers come signed by Sparkle: sign them again with ours, inside
+# out, as Sparkle's docs say, then the app with its entitlements.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+sign() { codesign --force --sign "$IDENTITY" --options runtime --timestamp "$@"; }
+sign "$SPARKLE/XPCServices/Installer.xpc"
+sign --preserve-metadata=entitlements "$SPARKLE/XPCServices/Downloader.xpc"
+sign "$SPARKLE/Autoupdate"
+sign "$SPARKLE/Updater.app"
+sign "$APP/Contents/Frameworks/Sparkle.framework"
+sign --entitlements app/Tappo/Tappo.entitlements "$APP"
 codesign --verify --deep --strict "$APP"
 
 rm -rf "$DIST" && mkdir -p "$DIST"
