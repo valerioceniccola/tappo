@@ -631,6 +631,9 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
         reply_to_id: m.reply_to_id,
         reply_preview: m.reply_preview,
         reactions: String::new(),
+        reply_from_me: false,
+        reply_sender_id: None,
+        reply_sender_name: None,
     }
 }
 

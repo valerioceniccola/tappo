@@ -13,6 +13,8 @@ pub struct ChatSummary {
     pub pinned: bool,
     pub muted: bool,
     pub archived: bool,
+    /// Status of the chat's last message; meaningful when it is ours.
+    pub last_message_status: MessageStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -34,6 +36,10 @@ pub struct ChatMessage {
     pub reply_preview: Option<String>,
     /// Reaction emoji, concatenated (e.g. "👍❤️").
     pub reactions: String,
+    /// Author of the quoted message, when it is in the store.
+    pub reply_from_me: bool,
+    pub reply_sender_id: Option<String>,
+    pub reply_sender_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]

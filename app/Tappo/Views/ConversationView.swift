@@ -51,6 +51,7 @@ struct ConversationView: View {
         }
         .navigationTitle(chat?.title ?? "")
         .navigationSubtitle(chat?.isGroup == true ? "Gruppo" : "")
+        .toolbarBackground(.visible, for: .windowToolbar)
         .onAppear {
             reload()
             composerFocused = true

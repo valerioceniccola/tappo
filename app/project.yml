@@ -16,6 +16,16 @@ targets:
     sources:
       - path: Tappo
       - path: Generated/tappo_core.swift
+      # Local-only icon, kept out of git; builds without it use the default.
+      - path: LocalAssets/AppIcon.icns
+        optional: true
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleIconFile: AppIcon
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.valerioceniccola.tappo

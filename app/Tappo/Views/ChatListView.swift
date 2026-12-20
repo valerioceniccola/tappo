@@ -75,7 +75,10 @@ struct ChatRow: View {
                         .foregroundStyle(chat.unreadCount > 0 ? Palette.accent : .secondary)
                 }
                 HStack(spacing: 4) {
-                    Text((chat.lastMessageFromMe ? "Tu: " : "") + (chat.lastMessagePreview ?? " "))
+                    if chat.lastMessageFromMe {
+                        StatusIcon(status: chat.lastMessageStatus)
+                    }
+                    Text(chat.lastMessagePreview ?? " ")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -110,8 +113,9 @@ struct Avatar: View {
     var body: some View {
         ZStack {
             Circle().fill(Palette.tint(for: id).opacity(0.35))
-            if isGroup && initials.isEmpty {
-                Image(systemName: "person.3.fill").font(.system(size: size * 0.32))
+            if initials.isEmpty {
+                Image(systemName: isGroup ? "person.3.fill" : "person.fill")
+                    .font(.system(size: size * (isGroup ? 0.32 : 0.42)))
             } else {
                 Text(initials)
                     .font(.system(size: size * 0.38, weight: .semibold))
@@ -130,24 +134,28 @@ struct Avatar: View {
 enum Formatters {
     private static let time: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
         f.timeStyle = .short
         return f
     }()
 
     private static let weekday: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
         f.setLocalizedDateFormatFromTemplate("EEEE")
         return f
     }()
 
     private static let date: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
         f.dateStyle = .short
         return f
     }()
 
     private static let day: DateFormatter = {
         let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
         f.setLocalizedDateFormatFromTemplate("EEEE d MMMM")
         return f
     }()

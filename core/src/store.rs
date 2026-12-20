@@ -12,6 +12,33 @@ use crate::types::{ChatMessage, ChatSummary, MessageKind, MessageStatus};
 
 const SCHEMA_VERSION: i64 = 1;
 
+/// SQL for the name of the person at `jid_expr`: a saved address-book name
+/// wins over a push name, and both are searched under the person's phone
+/// number and LID, since WhatsApp files them under either.
+fn name_sql(jid_expr: &str) -> String {
+    person_name_sql(jid_expr, "COALESCE(NULLIF(k.name, ''), NULLIF(k.push_name, ''))")
+}
+
+/// Like `name_sql`, but only a name saved in the address book.
+fn saved_name_sql(jid_expr: &str) -> String {
+    person_name_sql(jid_expr, "NULLIF(k.name, '')")
+}
+
+fn person_name_sql(jid_expr: &str, value: &str) -> String {
+    format!(
+        "(SELECT {v}
+          FROM contacts k
+          WHERE (k.jid = {x}
+                 OR k.jid = (SELECT canonical FROM aliases WHERE alias = {x})
+                 OR k.jid IN (SELECT alias FROM aliases WHERE canonical = {x}))
+            AND {v} IS NOT NULL
+          ORDER BY COALESCE(k.name, '') <> '' DESC, k.jid = {x} DESC
+          LIMIT 1)",
+        x = jid_expr,
+        v = value
+    )
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -118,6 +145,8 @@ impl Store {
             )?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
+        // Names are looked up across the LID ↔ phone-number aliases of a person.
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS aliases_by_canonical ON aliases (canonical);")?;
         Ok(Self { conn })
     }
 
@@ -373,12 +402,25 @@ impl Store {
         Ok(())
     }
 
-    const CHAT_SELECT: &'static str = "
-        SELECT c.id,
-               COALESCE(NULLIF(c.title, ''), NULLIF(k.name, ''), NULLIF(k.push_name, '')),
-               c.is_group, c.last_ts, c.last_preview, c.last_from_me, c.unread, c.pinned,
-               c.muted_until, c.archived
-        FROM chats c LEFT JOIN contacts k ON k.jid = c.id";
+    fn chat_select() -> String {
+        format!(
+            "SELECT id, name, is_group, last_ts, last_preview, last_from_me, unread, pinned,
+                    muted_until, archived, last_status
+             FROM (SELECT c.*,
+                          CASE WHEN c.is_group THEN COALESCE(NULLIF(c.title, ''), {name})
+                          -- One-to-one: the address-book name wins; a title that is
+                          -- only a phone number, even masked (+39 •••• 09), never
+                          -- hides a known push name.
+                          ELSE COALESCE({saved},
+                                        CASE WHEN c.title GLOB '*[^0-9 +()•·.-]*' THEN NULLIF(c.title, '') END,
+                                        {name}, NULLIF(c.title, '')) END AS name,
+                          (SELECT m.status FROM messages m WHERE m.chat_id = c.id
+                            ORDER BY m.ts DESC LIMIT 1) AS last_status
+                   FROM chats c)",
+            name = name_sql("c.id"),
+            saved = saved_name_sql("c.id")
+        )
+    }
 
     fn chat_from_row(r: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<ChatSummary> {
         let id: String = r.get(0)?;
@@ -396,15 +438,16 @@ impl Store {
             // -1 means "muted forever".
             muted: muted_until == -1 || muted_until > now,
             archived: r.get(9)?,
+            last_message_status: MessageStatus::from_i64(r.get::<_, Option<i64>>(10)?.unwrap_or(0)),
         })
     }
 
     pub fn chats(&self, archived: bool, query: Option<&str>, now: i64) -> rusqlite::Result<Vec<ChatSummary>> {
         let sql = format!(
-            "{} WHERE c.archived = ?1 AND c.last_ts > 0
-               AND (?2 IS NULL OR COALESCE(c.title, k.name, k.push_name, c.id) LIKE '%' || ?2 || '%')
-             ORDER BY c.pinned DESC, c.last_ts DESC",
-            Self::CHAT_SELECT
+            "{} WHERE archived = ?1 AND last_ts > 0
+               AND (?2 IS NULL OR COALESCE(name, id) LIKE '%' || ?2 || '%')
+             ORDER BY pinned DESC, last_ts DESC",
+            Self::chat_select()
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params![archived, query], |r| Self::chat_from_row(r, now))?;
@@ -412,7 +455,7 @@ impl Store {
     }
 
     pub fn chat(&self, id: &str, now: i64) -> rusqlite::Result<Option<ChatSummary>> {
-        let sql = format!("{} WHERE c.id = ?1", Self::CHAT_SELECT);
+        let sql = format!("{} WHERE id = ?1", Self::chat_select());
         self.conn
             .query_row(&sql, [id], |r| Self::chat_from_row(r, now))
             .optional()
@@ -420,17 +463,24 @@ impl Store {
 
     /// One page of a chat, oldest first, ending just before `before_ts`.
     pub fn messages(&self, chat_id: &str, before_ts: Option<i64>, limit: u32) -> rusqlite::Result<Vec<ChatMessage>> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT m.id, m.sender_id,
-                    COALESCE(NULLIF(k.name, ''), NULLIF(m.sender_name, ''), NULLIF(k.push_name, '')),
+        let sql = format!(
+            "SELECT m.id,
+                    COALESCE((SELECT a.canonical FROM aliases a WHERE a.alias = m.sender_id), m.sender_id),
+                    COALESCE({}, NULLIF(m.sender_name, '')),
                     m.from_me, m.ts, m.kind, m.text, m.status, m.edited, m.deleted,
                     m.reply_to_id, m.reply_preview,
                     (SELECT group_concat(emoji, '') FROM reactions r
-                      WHERE r.chat_id = m.chat_id AND r.message_id = m.id)
-             FROM messages m LEFT JOIN contacts k ON k.jid = m.sender_id
+                      WHERE r.chat_id = m.chat_id AND r.message_id = m.id),
+                    q.from_me, q.sender_id,
+                    COALESCE({}, NULLIF(q.sender_name, ''))
+             FROM messages m
+             LEFT JOIN messages q ON q.chat_id = m.chat_id AND q.id = m.reply_to_id
              WHERE m.chat_id = ?1 AND m.ts < ?2
              ORDER BY m.ts DESC LIMIT ?3",
-        )?;
+            name_sql("m.sender_id"),
+            name_sql("q.sender_id")
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(
             params![chat_id, before_ts.unwrap_or(i64::MAX), limit],
             |r| {
@@ -449,12 +499,61 @@ impl Store {
                     reply_to_id: r.get(10)?,
                     reply_preview: r.get(11)?,
                     reactions: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
+                    reply_from_me: r.get::<_, Option<bool>>(13)?.unwrap_or(false),
+                    reply_sender_id: r.get(14)?,
+                    reply_sender_name: r.get(15)?,
                 })
             },
         )?;
         let mut page: Vec<ChatMessage> = rows.collect::<rusqlite::Result<_>>()?;
+        drop(stmt);
         page.reverse();
+        for m in &mut page {
+            m.text = m.text.take().map(|t| self.resolve_mentions(&t));
+            m.reply_preview = m.reply_preview.take().map(|t| self.resolve_mentions(&t));
+        }
         Ok(page)
+    }
+
+    /// The best known name of a person: saved contact name, then push name,
+    /// looked up under both their phone-number and LID addresses.
+    pub fn display_name(&self, jid: &str) -> Option<String> {
+        let sql = format!("SELECT {}", name_sql("?1"));
+        self.conn
+            .query_row(&sql, [jid], |r| r.get::<_, Option<String>>(0))
+            .ok()
+            .flatten()
+    }
+
+    /// Turns "@393331234567" or "@<lid>" mentions into "@Name" when the
+    /// person is known.
+    pub fn resolve_mentions(&self, text: &str) -> String {
+        if !text.contains('@') {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find('@') {
+            out.push_str(&rest[..at]);
+            let after = &rest[at + 1..];
+            let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            if digits >= 5 {
+                let number = &after[..digits];
+                let name = self
+                    .display_name(&format!("{number}@lid"))
+                    .or_else(|| self.display_name(&format!("{number}@s.whatsapp.net")));
+                match name {
+                    Some(name) => out.push_str(&format!("@{name}")),
+                    None => out.push_str(&rest[at..at + 1 + digits]),
+                }
+                rest = &after[digits..];
+            } else {
+                out.push('@');
+                rest = after;
+            }
+        }
+        out.push_str(rest);
+        out
     }
 
     pub fn clear_all(&self) -> rusqlite::Result<()> {
@@ -568,6 +667,45 @@ mod tests {
         s.delete_message("1@s.whatsapp.net", "ABC").unwrap();
         let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
         assert!(m.deleted && m.text.is_none() && m.reactions.is_empty());
+    }
+
+    #[test]
+    fn names_resolve_across_aliases() {
+        let s = Store::open_in_memory().unwrap();
+        // Chat keyed by phone number, push name only known under the LID.
+        s.add_alias("12345678@lid", "39333@s.whatsapp.net").unwrap();
+        s.set_push_name("12345678@lid", "Michele").unwrap();
+        s.insert_message(&NewMessage {
+            chat_id: "39333@s.whatsapp.net".into(),
+            id: "A".into(),
+            sender_id: "12345678@lid".into(),
+            timestamp: 10,
+            text: Some("ciao @12345678 e @999999".into()),
+            ..Default::default()
+        }, false).unwrap();
+        s.upsert_chat(&ChatMeta { id: "39333@s.whatsapp.net".into(), title: Some("+39 •••• 33".into()), ..Default::default() }).unwrap();
+        let chat = s.chat("39333@s.whatsapp.net", 0).unwrap().unwrap();
+        assert_eq!(chat.title, "Michele");
+        let m = &s.messages("39333@s.whatsapp.net", None, 10).unwrap()[0];
+        assert_eq!(m.sender_name.as_deref(), Some("Michele"));
+        assert_eq!(m.sender_id, "39333@s.whatsapp.net");
+        assert_eq!(m.text.as_deref(), Some("ciao @Michele e @999999"));
+        s.insert_message(&NewMessage {
+            chat_id: "39333@s.whatsapp.net".into(),
+            id: "B".into(),
+            from_me: true,
+            timestamp: 11,
+            text: Some("risposta".into()),
+            reply_to_id: Some("A".into()),
+            ..Default::default()
+        }, false).unwrap();
+        let reply = &s.messages("39333@s.whatsapp.net", None, 10).unwrap()[1];
+        assert_eq!(reply.reply_sender_name.as_deref(), Some("Michele"));
+        assert!(!reply.reply_from_me);
+        // A saved address-book name wins over the push name.
+        s.set_contact_name("39333@s.whatsapp.net", "Michele S.").unwrap();
+        assert_eq!(s.chat("39333@s.whatsapp.net", 0).unwrap().unwrap().title, "Michele S.");
+        assert_eq!(s.chats(false, Some("Michele"), 0).unwrap().len(), 1);
     }
 
     #[test]
