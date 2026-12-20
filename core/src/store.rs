@@ -549,10 +549,10 @@ impl Store {
              FROM (SELECT c.*,
                           CASE WHEN c.is_group THEN COALESCE(NULLIF(c.title, ''), {name})
                           -- One-to-one: the address-book name wins; a title that is
-                          -- only a phone number, even masked (+39 •••• 09), never
+                          -- only a phone number, even masked (+39 •••• 09, +39∙∙∙∙09), never
                           -- hides a known push name.
                           ELSE COALESCE({saved},
-                                        CASE WHEN c.title GLOB '*[^0-9 +()•·.-]*' THEN NULLIF(c.title, '') END,
+                                        CASE WHEN c.title GLOB '*[^0-9 +()•·∙⋅*.-]*' THEN NULLIF(c.title, '') END,
                                         {name}, NULLIF(c.title, '')) END AS name,
                           (SELECT m.status FROM messages m WHERE m.chat_id = c.id
                             ORDER BY m.ts DESC LIMIT 1) AS last_status
@@ -882,6 +882,9 @@ mod tests {
         s.upsert_chat(&ChatMeta { id: "39333@s.whatsapp.net".into(), title: Some("+39 •••• 33".into()), ..Default::default() }).unwrap();
         let chat = s.chat("39333@s.whatsapp.net", 0).unwrap().unwrap();
         assert_eq!(chat.title, "Michele");
+        // The same with the dots WhatsApp uses in history sync.
+        s.upsert_chat(&ChatMeta { id: "39333@s.whatsapp.net".into(), title: Some("+39∙∙∙∙∙∙∙∙33".into()), ..Default::default() }).unwrap();
+        assert_eq!(s.chat("39333@s.whatsapp.net", 0).unwrap().unwrap().title, "Michele");
         let m = &s.messages("39333@s.whatsapp.net", None, 10).unwrap()[0];
         assert_eq!(m.sender_name.as_deref(), Some("Michele"));
         assert_eq!(m.sender_id, "39333@s.whatsapp.net");
