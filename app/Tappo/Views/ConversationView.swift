@@ -503,7 +503,53 @@ struct ComposerView: View {
     let onVoice: (VoiceRecorder.Recording) -> Void
     let onSend: () -> Void
     @State private var emojiShown = false
+    /// The word whose suggestion was closed with Esc: not offered again.
+    @State private var dismissedToken: String?
+    @State private var suggestionIndex = 0
     @ObservedObject private var recorder = VoiceRecorder.shared
+
+    private var suggestions: [String] {
+        let token = EmojiSuggestions.token(draft)
+        guard token != nil, token != dismissedToken else { return [] }
+        return EmojiSuggestions.suggestions(for: draft)
+    }
+
+    private func acceptSuggestion() -> Bool {
+        let list = suggestions
+        guard !list.isEmpty else { return false }
+        let emoji = list[min(suggestionIndex, list.count - 1)]
+        EmojiCatalog.used(emoji)
+        draft = EmojiSuggestions.apply(emoji, to: draft)
+        suggestionIndex = 0
+        return true
+    }
+
+    private var suggestionBar: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(suggestions.enumerated()), id: \.offset) { index, emoji in
+                Button {
+                    suggestionIndex = index
+                    _ = acceptSuggestion()
+                } label: {
+                    Text(emoji)
+                        .font(.system(size: 22))
+                        .frame(width: 34, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 8)
+                            .fill(index == min(suggestionIndex, suggestions.count - 1) ? Palette.accent.opacity(0.25) : .clear))
+                }
+                .buttonStyle(.plain)
+                .help(EmojiCatalog.names[emoji]?.components(separatedBy: "  ").first ?? "")
+            }
+            Text(suggestions.count > 1 ? "← → per scegliere, Tab o Invio per inserire" : "Tab o Invio per inserire")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.2)))
+        .shadow(radius: 6, y: 2)
+    }
     @State private var micDenied = false
 
     var body: some View {
@@ -596,10 +642,26 @@ struct ComposerView: View {
                     .onKeyPress(.return, phases: .down) { press in
                         // Shift/Option-Return become new lines in ConversationView's key monitor.
                         if !press.modifiers.isDisjoint(with: [.shift, .option]) { return .ignored }
+                        if acceptSuggestion() { return .handled }
                         send()
                         return .handled
                     }
+                    .onKeyPress(.tab) { acceptSuggestion() ? .handled : .ignored }
+                    .onKeyPress(.leftArrow) {
+                        guard suggestions.count > 1 else { return .ignored }
+                        suggestionIndex = max(0, suggestionIndex - 1)
+                        return .handled
+                    }
+                    .onKeyPress(.rightArrow) {
+                        guard suggestions.count > 1 else { return .ignored }
+                        suggestionIndex = min(suggestions.count - 1, suggestionIndex + 1)
+                        return .handled
+                    }
                     .onKeyPress(.escape) {
+                        if !suggestions.isEmpty {
+                            dismissedToken = EmojiSuggestions.token(draft)
+                            return .handled
+                        }
                         if model.editing != nil {
                             model.editing = nil
                             draft = ""
@@ -614,11 +676,18 @@ struct ComposerView: View {
                         return .handled
                     }
                     .onChange(of: draft) { _, new in
+                        suggestionIndex = 0
+                        if EmojiSuggestions.token(new) != dismissedToken { dismissedToken = nil }
                         if !new.isEmpty, model.editing == nil, let chatId = model.selectedChatId { model.userTyped(in: chatId) }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 18).fill(Palette.incoming))
+                    .overlay(alignment: .topLeading) {
+                        if !suggestions.isEmpty {
+                            suggestionBar.offset(y: -48).fixedSize()
+                        }
+                    }
                 if showsMic {
                     Button {
                         Task {

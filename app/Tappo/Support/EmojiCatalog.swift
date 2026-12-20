@@ -158,3 +158,38 @@ enum EmojiCatalog {
         }
     }
 }
+
+/// What the composer offers while typing: the emoji for a smiley like :)
+/// or <3, or emoji by name after ":" and two letters (":ride", ":heart").
+enum EmojiSuggestions {
+    static let smileys: [String: String] = [
+        ":)": "🙂", ":-)": "🙂", "(:": "🙂", ":D": "😃", ":-D": "😃", "xD": "😆", "XD": "😆",
+        ":(": "🙁", ":-(": "🙁", ":'(": "😢", ";)": "😉", ";-)": "😉", ":P": "😛", ":p": "😛",
+        ":-P": "😛", ";P": "😜", ":o": "😮", ":O": "😮", ":-o": "😮", ":-O": "😮", "<3": "❤️",
+        "</3": "💔", ":*": "😘", ":-*": "😘", ":|": "😐", ":-|": "😐", ":/": "😕", ":-/": "😕",
+        "B)": "😎", "8)": "😎", ":@": "😠", ">:(": "😠", "^^": "😊", "^_^": "😊", "-_-": "😑",
+        "o.O": "😳", "O.o": "😳", ":$": "😳", "<3<3": "😍",
+    ]
+
+    /// The last word of the text, when the cursor is right after it.
+    static func token(_ text: String) -> String? {
+        guard let last = text.last, !last.isWhitespace else { return nil }
+        let start = text.lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex
+        return String(text[start...])
+    }
+
+    static func suggestions(for text: String) -> [String] {
+        guard let token = token(text) else { return [] }
+        if let emoji = smileys[token] { return [emoji] }
+        guard token.hasPrefix(":"), token.count >= 3 else { return [] }
+        let name = token.dropFirst()
+        guard name.allSatisfy(\.isLetter) else { return [] }
+        return Array(EmojiCatalog.search(String(name)).prefix(8))
+    }
+
+    /// The text with its last word replaced by `emoji`.
+    static func apply(_ emoji: String, to text: String) -> String {
+        guard let token = token(text) else { return text + emoji }
+        return String(text.dropLast(token.count)) + emoji
+    }
+}
