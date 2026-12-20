@@ -246,4 +246,6 @@ pub struct OutgoingMedia {
     pub width: u32,
     pub height: u32,
     pub seconds: u32,
+    /// A video that plays like a GIF: looping, silent.
+    pub gif: bool,
 }

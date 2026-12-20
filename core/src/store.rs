@@ -518,7 +518,42 @@ impl Store {
             .optional()
     }
 
-    fn refresh_preview(&self, chat_id: &str) -> rusqlite::Result<()> {
+    /// "Marco ha reagito con 😂 a: “ciao”" as the chat's preview, like
+    /// WhatsApp; the next message (or any refresh) puts the usual one back.
+    pub fn set_reaction_preview(&self, chat_id: &str, message_id: &str, who: &str, from_me: bool, emoji: &str) -> rusqlite::Result<()> {
+        let target: Option<(i64, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT kind, text FROM messages WHERE chat_id = ?1 AND id = ?2 AND deleted = 0",
+                params![chat_id, message_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((kind, text)) = target else { return Ok(()) };
+        let quoted = crate::convert::preview_text(MessageKind::from_i64(kind), text.as_deref());
+        let quoted: String = if quoted.chars().count() > 40 {
+            quoted.chars().take(40).collect::<String>() + "…"
+        } else {
+            quoted
+        };
+        let is_group = chat_id.ends_with("@g.us");
+        let preview = if from_me {
+            format!("Hai reagito con {emoji} a: “{quoted}”")
+        } else if is_group {
+            let name = self.display_name(who).unwrap_or_else(|| fallback_title(who));
+            format!("{name} ha reagito con {emoji} a: “{quoted}”")
+        } else {
+            format!("Ha reagito con {emoji} a: “{quoted}”")
+        };
+        // No ticks next to a reaction, as in WhatsApp.
+        self.conn.execute(
+            "UPDATE chats SET last_preview = ?2, last_from_me = 0 WHERE id = ?1",
+            params![chat_id, preview],
+        )?;
+        Ok(())
+    }
+
+    pub fn refresh_preview(&self, chat_id: &str) -> rusqlite::Result<()> {
         let last: Option<(i64, Option<String>, bool, bool)> = self
             .conn
             .query_row(
@@ -846,6 +881,8 @@ mod tests {
         let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
         assert_eq!(m.my_reaction.as_deref(), Some("❤️"));
         assert_eq!(m.reactions.chars().count(), 3);
+        s.set_reaction_preview("1@s.whatsapp.net", "ABC", "1@s.whatsapp.net", false, "😂").unwrap();
+        assert!(s.chat("1@s.whatsapp.net", 0).unwrap().unwrap().last_message_preview.unwrap().starts_with("Ha reagito con 😂 a: “"));
         s.set_pin("1@s.whatsapp.net", "ABC", true, 100, 0).unwrap();
         assert_eq!(s.pinned("1@s.whatsapp.net", 200).unwrap()[0].message_id, "ABC");
         s.set_pin("1@s.whatsapp.net", "ABC", false, 50, 0).unwrap(); // older unpin: ignored

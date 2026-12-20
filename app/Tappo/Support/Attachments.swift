@@ -21,6 +21,9 @@ enum Attachments {
         if type.conforms(to: .image), !type.conforms(to: .gif), let media = image(url, caption: caption) {
             return media
         }
+        if type.conforms(to: .gif), size <= maxVideoBytes, let media = await gif(url, caption: caption) {
+            return media
+        }
         if type.conforms(to: .movie), size <= maxVideoBytes, let media = await video(url, type: type, caption: caption) {
             return media
         }
@@ -33,7 +36,8 @@ enum Attachments {
             thumbnailJpeg: nil,
             width: 0,
             height: 0,
-            seconds: 0
+            seconds: 0,
+            gif: false
         )
     }
 
@@ -67,7 +71,8 @@ enum Attachments {
             thumbnailJpeg: thumbnail(cg),
             width: UInt32(cg.width),
             height: UInt32(cg.height),
-            seconds: 0
+            seconds: 0,
+            gif: false
         )
     }
 
@@ -104,8 +109,84 @@ enum Attachments {
             thumbnailJpeg: frame.flatMap { thumbnail($0) },
             width: UInt32(abs(size.width)),
             height: UInt32(abs(size.height)),
-            seconds: UInt32(max(1, duration.seconds.rounded()))
+            seconds: UInt32(max(1, duration.seconds.rounded())),
+            gif: false
         )
+    }
+
+    /// WhatsApp sends GIFs as short silent MP4s that loop: the frames are
+    /// written with their own timing into an H.264 file.
+    private static func gif(_ url: URL, caption: String?) async -> OutgoingMedia? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard count > 1, let first = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        // Even sides, at most 720 px: H.264 needs the first, phones are happy with the second.
+        let scale = min(1, 720 / CGFloat(max(first.width, first.height)))
+        let width = max(2, Int(CGFloat(first.width) * scale) & ~1)
+        let height = max(2, Int(CGFloat(first.height) * scale) & ~1)
+        let out = folder.appendingPathComponent(UUID().uuidString + ".mp4")
+        guard let writer = try? AVAssetWriter(outputURL: out, fileType: .mp4) else { return nil }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+        ])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+        ])
+        guard writer.canAdd(input) else { return nil }
+        writer.add(input)
+        guard writer.startWriting() else { return nil }
+        writer.startSession(atSourceTime: .zero)
+        var time = 0.0
+        for i in 0..<count {
+            guard let frame = CGImageSourceCreateImageAtIndex(source, i, nil) else { continue }
+            while !input.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 2_000_000) }
+            guard let pool = adaptor.pixelBufferPool else { break }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            guard let buffer else { break }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height,
+                                       bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                       space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) {
+                context.setFillColor(.white)
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                context.draw(frame, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(seconds: time, preferredTimescale: 600))
+            time += delay(source, i)
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(seconds: time, preferredTimescale: 600))
+        await writer.finishWriting()
+        guard writer.status == .completed else { return nil }
+        return OutgoingMedia(
+            path: out.path,
+            kind: .video,
+            mimetype: "video/mp4",
+            fileName: nil,
+            caption: caption,
+            thumbnailJpeg: thumbnail(first),
+            width: UInt32(width),
+            height: UInt32(height),
+            seconds: UInt32(max(1, time.rounded())),
+            gif: true
+        )
+    }
+
+    /// A GIF frame's duration; browsers treat very short ones as 0.1 s.
+    private static func delay(_ source: CGImageSource, _ index: Int) -> Double {
+        let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let gif = props?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        let value = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double)
+            ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+        return value < 0.02 ? 0.1 : value
     }
 
     /// The small blurry preview shown before the full photo downloads.

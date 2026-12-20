@@ -548,6 +548,9 @@ impl TappoCore {
                     x.width = Some(media.width);
                     x.height = Some(media.height);
                     x.seconds = Some(media.seconds);
+                    if media.gif {
+                        x.gif_playback = Some(true);
+                    }
                     if let Some(up) = up {
                         x.streaming_sidecar = up.streaming_sidecar.clone();
                     }
@@ -1053,6 +1056,14 @@ impl Inner {
             }
             Parsed::Reaction { target_id, emoji } => {
                 let _ = store.set_reaction(&chat_id, &target_id, &sender_id, &emoji);
+                if !emoji.is_empty() {
+                    let _ = store.set_reaction_preview(&chat_id, &target_id, &sender_id, src.is_from_me, &emoji);
+                } else {
+                    let _ = store.refresh_preview(&chat_id);
+                }
+                drop(store);
+                self.notify_chat(&chat_id);
+                return;
             }
             Parsed::Pin { target_id, pin, duration_secs } => {
                 let at = info.timestamp.as_secs();
