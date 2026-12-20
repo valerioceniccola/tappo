@@ -168,6 +168,10 @@ struct VisualMediaView: View {
         let size = displaySize
         ZStack {
             if info.isGif, let path = fetcher.path, !reduceMotion {
+                // The poster under it until the first frame is up.
+                if let thumb = ImageLoader.thumbnail(info.thumbnail) {
+                    Image(nsImage: thumb).resizable().aspectRatio(contentMode: .fill)
+                }
                 LoopingVideo(url: URL(fileURLWithPath: path), playing: activeState != .inactive)
             } else if let image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: isSticker ? .fit : .fill)
@@ -469,11 +473,17 @@ struct LoopingVideo: NSViewRepresentable {
 
         override init(frame: NSRect) {
             super.init(frame: frame)
+            // The player layer is the view's own backing layer: set after
+            // wantsLayer it was not always drawn, and the GIF stayed an
+            // empty grey box.
             wantsLayer = true
+            player.isMuted = true
+        }
+
+        override func makeBackingLayer() -> CALayer {
             let layer = AVPlayerLayer(player: player)
             layer.videoGravity = .resizeAspectFill
-            self.layer = layer
-            player.isMuted = true
+            return layer
         }
 
         required init?(coder: NSCoder) { fatalError() }
