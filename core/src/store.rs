@@ -57,6 +57,7 @@ impl RowMessage {
             msg.link_preview = link;
             msg.forwarded = crate::convert::forwarded(&proto);
             msg.extra = crate::convert::extra(&proto);
+            msg.disappearing = crate::convert::disappearing(&proto);
         }
         msg
     }
@@ -884,6 +885,7 @@ impl Store {
                     forwarded: 0,
                     extra: None,
                     starred: r.get(18)?,
+                    disappearing: false,
                 }})
             },
         )?;

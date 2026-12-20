@@ -249,6 +249,10 @@ struct MessageBubble: View {
             if message.starred {
                 Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(.secondary)
             }
+            if message.disappearing {
+                Image(systemName: "timer").font(.system(size: 8)).foregroundStyle(.secondary)
+                    .help("Messaggio effimero")
+            }
             if message.edited && !message.deleted {
                 Text("modificato").font(.caption2).foregroundStyle(.secondary)
             }
@@ -261,7 +265,7 @@ struct MessageBubble: View {
 
     /// Room for `meta`, in caption2 characters ("modificato 12:34 ✓✓").
     private var metaPlaceholder: String {
-        (message.starred ? "\u{2003}" : "") + (message.edited ? "modificato " : "") + Formatters.bubbleTime(message.timestamp)
+        (message.starred ? "\u{2003}" : "") + (message.disappearing ? "\u{2003}" : "") + (message.edited ? "modificato " : "") + Formatters.bubbleTime(message.timestamp)
             + (message.fromMe ? "\u{2003}\u{2003}" : "")
     }
 

@@ -1753,6 +1753,7 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
         forwarded: 0,
         extra: None,
         starred: false,
+        disappearing: false,
     }
 }
 

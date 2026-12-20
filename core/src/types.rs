@@ -52,6 +52,8 @@ pub struct ChatMessage {
     pub extra: Option<MessageExtra>,
     /// Marked as important ("Messaggi importanti").
     pub starred: bool,
+    /// Sent with disappearing messages on: it will vanish after a while.
+    pub disappearing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]

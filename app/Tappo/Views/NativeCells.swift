@@ -130,6 +130,10 @@ enum NativeBubble {
             symbol("star.fill", .secondaryLabelColor, size: 8)
             out.append(NSAttributedString(string: " ", attributes: secondary))
         }
+        if m.disappearing {
+            symbol("timer", .secondaryLabelColor, size: 8)
+            out.append(NSAttributedString(string: " ", attributes: secondary))
+        }
         if m.edited { out.append(NSAttributedString(string: "modificato ", attributes: secondary)) }
         out.append(NSAttributedString(string: Formatters.bubbleTime(m.timestamp), attributes: secondary))
         if m.fromMe {

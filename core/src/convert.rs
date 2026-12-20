@@ -213,6 +213,13 @@ pub fn forwarded(message: &wa::Message) -> u8 {
     }
 }
 
+/// Whether the message was sent with disappearing messages on.
+pub fn disappearing(message: &wa::Message) -> bool {
+    use whatsapp_rust::wacore::proto_helpers::MessageExt;
+    message.ephemeral_message.as_option().is_some()
+        || message.get_base_message().context_info().and_then(|c| c.expiration).unwrap_or(0) > 0
+}
+
 pub fn details(message: &wa::Message) -> (Option<MediaInfo>, Option<LinkPreview>) {
     let m = message.get_base_message();
     let media = if let Some(i) = m.image_message.as_option() {
