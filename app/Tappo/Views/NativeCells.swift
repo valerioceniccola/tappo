@@ -205,6 +205,9 @@ enum NativeBubble {
         var meta = NSRect.zero
         var reactions: NSRect?
         var actions = NSRect.zero
+        /// The time did not fit after the last line: it sits under the
+        /// text, and the text is drawn without the space kept for it.
+        var metaOwnLine = false
     }
 
     static let hoverWidth: CGFloat = 88
@@ -267,10 +270,35 @@ enum NativeBubble {
             l.quote = NSRect(x: 10, y: y, width: inner, height: qy)
             y += qy + 4
         }
-        let bodyHeight = self.size(body, width: inner).height
-        l.body = NSRect(x: 10, y: y, width: inner, height: bodyHeight)
-        y += bodyHeight + 6
-        let outer = inner + 20
+        // Time after the last line when it fits there (the text then holds
+        // a blank as wide as it); otherwise on a short line of its own.
+        let metaSize = self.size(meta(m), width: .greatestFiniteMagnitude, lines: 1)
+        let plain = formatted(m.text ?? "", size: fontSize)
+        let withMeta = self.size(body, width: inner).height
+        let alone = self.size(plain, width: inner)
+        l.metaOwnLine = withMeta > alone.height
+        var bodyHeight = withMeta
+        var finalInner = inner
+        if l.metaOwnLine {
+            bodyHeight = alone.height
+            // Hug the text: the bubble needs no more than its widest line.
+            let needed = max(alone.width, metaSize.width, senderSize.width, forwardedSize.width,
+                             m.replyPreview == nil ? 0 : inner)
+            finalInner = min(inner, ceil(needed))
+        }
+        if finalInner < inner {
+            l.sender = l.sender.map { NSRect(x: $0.minX, y: $0.minY, width: finalInner, height: $0.height) }
+            l.forwarded = l.forwarded.map { NSRect(x: $0.minX, y: $0.minY, width: finalInner, height: $0.height) }
+            if let q = l.quote {
+                l.quote = NSRect(x: q.minX, y: q.minY, width: finalInner, height: q.height)
+                l.quoteAuthor = l.quoteAuthor.map { NSRect(x: $0.minX, y: $0.minY, width: finalInner - 21, height: $0.height) }
+                l.quoteText = l.quoteText.map { NSRect(x: $0.minX, y: $0.minY, width: finalInner - 21, height: $0.height) }
+            }
+        }
+        l.body = NSRect(x: 10, y: y, width: finalInner, height: bodyHeight)
+        y += bodyHeight
+        y += l.metaOwnLine ? metaSize.height + 4 : 5
+        let outer = finalInner + 20
         let x = m.fromMe ? width - 16 - outer : 16
         l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
         // Shift the inner frames into row coordinates.
@@ -279,8 +307,8 @@ enum NativeBubble {
         l.forwarded = shift(l.forwarded)
         l.quote = shift(l.quote)
         l.body = l.body.offsetBy(dx: x, dy: 0)
-        let metaSize = self.size(meta(m), width: .greatestFiniteMagnitude, lines: 1)
-        l.meta = NSRect(x: l.bubble.maxX - 10 - metaSize.width, y: l.body.maxY - metaSize.height + 2,
+        let metaY = l.metaOwnLine ? l.body.maxY : l.body.maxY - metaSize.height + 2
+        l.meta = NSRect(x: l.bubble.maxX - 10 - metaSize.width, y: metaY,
                         width: metaSize.width, height: metaSize.height)
         l.height = l.bubble.maxY
         if !m.reactions.isEmpty {
@@ -388,7 +416,9 @@ final class NativeTextCell: NSTableCellView {
                             tint: NativeBubble.replyTint(m), authorFrame: l.quoteAuthor, textFrame: l.quoteText)
         }
         body.frame = l.body
-        body.attributedStringValue = NativeBubble.body(m, size: NativeBubble.textSize)
+        body.attributedStringValue = l.metaOwnLine
+            ? NativeBubble.formatted(m.text ?? "", size: NativeBubble.textSize)
+            : NativeBubble.body(m, size: NativeBubble.textSize)
         meta.frame = l.meta
         meta.attributedStringValue = NativeBubble.meta(m)
         reactions.isHidden = l.reactions == nil
