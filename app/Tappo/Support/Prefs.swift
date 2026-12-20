@@ -8,7 +8,16 @@ enum Prefs {
     static let notificationSound = "notifications.sound"
     static let textSize = "chat.textSize"
     static let mediaCacheMB = "media.cacheMB"
-    static let mediaRetentionDays = "media.retentionDays"
+    static let mediaRetentionDays = "media.retentionDays"   // old setting, read once
+    /// How long downloaded media stay on the Mac, in hours; 0 = until Tappo quits.
+    static let mediaRetentionHours = "media.retentionHours"
+
+    static var retentionHours: Int {
+        let d = UserDefaults.standard
+        if let hours = d.object(forKey: mediaRetentionHours) as? Int { return hours }
+        if let days = d.object(forKey: mediaRetentionDays) as? Int { return days * 24 }
+        return 24
+    }
     static let showOnline = "privacy.showOnline"
     static let showTyping = "privacy.showTyping"
     static let wallpaper = "chat.wallpaper"          // Wallpaper.Kind raw value

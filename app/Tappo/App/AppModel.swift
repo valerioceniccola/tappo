@@ -150,8 +150,12 @@ final class AppModel {
         }
         #endif
         core?.start()
+        // Media kept "until Tappo quits" go at quit.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak core] _ in
+            if Prefs.retentionHours == 0 { core?.clearMediaCache() }
+        }
         // Old media also expire while the app stays open.
-        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak core] _ in
+        Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak core] _ in
             DispatchQueue.global(qos: .utility).async { core?.evictMediaCache() }
         }
         notifier.requestPermission()
@@ -240,10 +244,12 @@ final class AppModel {
     func applyMediaPolicy() {
         let defaults = UserDefaults.standard
         let mb = defaults.object(forKey: Prefs.mediaCacheMB) as? Int ?? 250
-        let days = defaults.object(forKey: Prefs.mediaRetentionDays) as? Int ?? 7
+        let hours = Prefs.retentionHours
+        // "Until Tappo quits": no age limit now, emptied at quit.
+        let maxAge = hours == 0 ? UInt64(365 * 86_400) : UInt64(hours) * 3600
         let core = core
         DispatchQueue.global(qos: .utility).async {
-            core?.setMediaCachePolicy(maxBytes: UInt64(mb) * 1_048_576, maxAgeSecs: UInt64(days) * 86_400)
+            core?.setMediaCachePolicy(maxBytes: UInt64(mb) * 1_048_576, maxAgeSecs: maxAge)
         }
     }
 
