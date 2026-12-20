@@ -20,14 +20,14 @@ struct ChatListView: View {
 
             StatusBanner()
 
-            List(selection: $model.selectedChatId) {
-                ForEach(model.chats) { chat in
-                    ChatRow(chat: chat)
-                        .tag(chat.id)
-                        .contextMenu { ChatMenu(chat: chat, confirm: $confirm) }
-                }
-            }
-            .listStyle(.sidebar)
+            ChatTableView(
+                chats: model.chats,
+                selectedId: model.selectedChatId,
+                activities: activities,
+                connected: model.connection == .connected,
+                model: model,
+                onConfirm: { confirm = $0 }
+            )
             .overlay {
                 if model.chats.isEmpty {
                     Text(model.searchText.isEmpty ? "Nessuna chat" : "Nessun risultato")
@@ -43,6 +43,13 @@ struct ChatListView: View {
         .searchable(text: $model.searchText, placement: .sidebar, prompt: "Cerca")
         .modifier(SearchShortcut())
         .navigationTitle("Chat")
+    }
+
+    /// "sta scrivendo…" for the chats in the list.
+    private var activities: [String: String] {
+        var out: [String: String] = [:]
+        for chat in model.chats { if let text = model.activityText(chat.id) { out[chat.id] = text } }
+        return out
     }
 }
 
@@ -148,100 +155,6 @@ private struct StatusBanner: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
-    }
-}
-
-struct ChatRow: View {
-    let chat: ChatSummary
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Avatar(title: chat.title, id: chat.id, isGroup: chat.isGroup, size: 42)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(chat.title)
-                        .font(.body.weight(chat.unreadCount > 0 ? .semibold : .regular))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(Formatters.listTime(chat.lastMessageAt))
-                        .font(.caption)
-                        .foregroundStyle(chat.unreadCount > 0 ? Palette.accent : .secondary)
-                }
-                HStack(spacing: 4) {
-                    if let activity = model.activityText(chat.id) {
-                        Text(activity)
-                            .font(.callout)
-                            .foregroundStyle(Palette.accent)
-                            .lineLimit(1)
-                    } else {
-                    if chat.lastMessageFromMe {
-                        StatusIcon(status: chat.lastMessageStatus)
-                    }
-                    Text(chat.lastMessagePreview ?? " ")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if chat.muted {
-                        Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.tertiary)
-                    }
-                    if chat.pinned {
-                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.tertiary)
-                    }
-                    if chat.unreadCount > 0 {
-                        Text("\(chat.unreadCount)")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(chat.muted ? Color.secondary : Palette.accent))
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-struct Avatar: View {
-    let title: String
-    let id: String
-    var isGroup = false
-    var size: CGFloat = 40
-
-    @Environment(AppModel.self) private var model
-    @State private var photo: NSImage?
-
-    var body: some View {
-        ZStack {
-            Circle().fill(Palette.tint(for: id).opacity(0.35))
-            if let photo {
-                Image(nsImage: photo)
-                    .resizable()
-                    .scaledToFill()
-                    .clipShape(Circle())
-            } else if initials.isEmpty {
-                Image(systemName: isGroup ? "person.3.fill" : "person.fill")
-                    .font(.system(size: size * (isGroup ? 0.32 : 0.42)))
-            } else {
-                Text(initials)
-                    .font(.system(size: size * 0.38, weight: .semibold))
-            }
-        }
-        .foregroundStyle(.primary.opacity(0.9))
-        .frame(width: size, height: size)
-        .task(id: "\(id)|\(model.connection == .connected)") {
-            photo = AvatarStore.shared.cached(id)
-            let online = model.connection == .connected
-            if let fetched = await AvatarStore.shared.load(id, core: model.core, online: online) { photo = fetched }
-        }
-    }
-
-    private var initials: String {
-        let words = title.split(separator: " ").filter { $0.first?.isLetter ?? false }
-        return words.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
     }
 }
 

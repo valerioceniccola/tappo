@@ -1,0 +1,412 @@
+import AppKit
+import SwiftUI
+
+/// The chat list as a plain NSTableView: selecting a chat costs no SwiftUI
+/// diff of hundreds of rows, and a changed chat redraws only its own row.
+struct ChatTableView: NSViewRepresentable {
+    let chats: [ChatSummary]
+    let selectedId: String?
+    /// "sta scrivendo…" and the like, by chat.
+    let activities: [String: String]
+    let connected: Bool
+    let model: AppModel
+    let onConfirm: (PendingChatAction) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let table = NSTableView()
+        table.headerView = nil
+        table.style = .sourceList
+        table.rowHeight = 58
+        table.intercellSpacing = NSSize(width: 0, height: 0)
+        table.backgroundColor = .clear
+        table.allowsEmptySelection = true
+        table.allowsMultipleSelection = false
+        let column = NSTableColumn(identifier: .init("chat"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.dataSource = context.coordinator
+        table.delegate = context.coordinator
+        let menu = NSMenu()
+        menu.delegate = context.coordinator
+        table.menu = menu
+        table.setAccessibilityLabel("Chat")
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        context.coordinator.table = table
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.update(self)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+        weak var table: NSTableView?
+        private var parent: ChatTableView?
+        private var chats: [ChatSummary] = []
+        private var activities: [String: String] = [:]
+        private var connected = false
+        /// Selection set from the model, not by the user: not sent back.
+        private var settingSelection = false
+
+        func update(_ view: ChatTableView) {
+            parent = view
+            guard let table else { return }
+            let old = chats, oldActivities = activities
+            chats = view.chats
+            activities = view.activities
+            if view.connected != connected {
+                connected = view.connected
+                // Photos missing so far can be fetched now.
+                table.reloadData()
+            } else if old.map(\.id) == chats.map(\.id) {
+                let changed = IndexSet(chats.indices.filter {
+                    chats[$0] != old[$0] || activities[chats[$0].id] != oldActivities[chats[$0].id]
+                })
+                if !changed.isEmpty {
+                    table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integer: 0))
+                }
+            } else {
+                table.reloadData()
+            }
+            select(view.selectedId)
+        }
+
+        private func select(_ id: String?) {
+            guard let table else { return }
+            let row = id.flatMap { id in chats.firstIndex { $0.id == id } } ?? -1
+            guard table.selectedRow != row else { return }
+            settingSelection = true
+            if row >= 0 {
+                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            } else {
+                table.deselectAll(nil)
+            }
+            settingSelection = false
+        }
+
+        // MARK: Table
+
+        func numberOfRows(in tableView: NSTableView) -> Int { chats.count }
+
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+            guard row < chats.count, let parent else { return nil }
+            let id = NSUserInterfaceItemIdentifier("chat")
+            let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? ChatCell) ?? {
+                let cell = ChatCell()
+                cell.identifier = id
+                return cell
+            }()
+            let chat = chats[row]
+            cell.configure(chat, activity: activities[chat.id], model: parent.model, online: connected)
+            return cell
+        }
+
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !settingSelection, let table, let parent else { return }
+            let row = table.selectedRow
+            let id = row >= 0 && row < chats.count ? chats[row].id : nil
+            if parent.model.selectedChatId != id { parent.model.selectedChatId = id }
+        }
+
+        // MARK: Right-click menu
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            menu.removeAllItems()
+            guard let table, let parent, table.clickedRow >= 0, table.clickedRow < chats.count else { return }
+            for item in ChatMenuItems.items(for: chats[table.clickedRow], model: parent.model, confirm: parent.onConfirm) {
+                menu.addItem(item)
+            }
+        }
+    }
+}
+
+/// The right-click menu of a chat, as AppKit items (same entries as ChatMenu).
+@MainActor
+enum ChatMenuItems {
+    static func items(for chat: ChatSummary, model: AppModel, confirm: @escaping (PendingChatAction) -> Void) -> [NSMenuItem] {
+        var items: [NSMenuItem] = []
+        let id = chat.id
+        if chat.unreadCount > 0 {
+            items.append(BlockMenuItem("Segna come già letto") { model.chatAction(id, .markRead) })
+        } else {
+            items.append(BlockMenuItem("Segna come da leggere") { model.chatAction(id, .markUnread) })
+        }
+        items.append(BlockMenuItem(chat.pinned ? "Rimuovi dai fissati" : "Fissa chat") {
+            model.chatAction(id, chat.pinned ? .unpin : .pin)
+        })
+        if chat.muted {
+            items.append(BlockMenuItem("Riattiva notifiche") { model.chatAction(id, .unmute) })
+        } else {
+            let sub = NSMenu()
+            func mute(_ hours: Int) {
+                model.chatAction(id, .mute(until: Int64(Date().timeIntervalSince1970) + Int64(hours * 3600)))
+            }
+            sub.addItem(BlockMenuItem("8 ore") { mute(8) })
+            sub.addItem(BlockMenuItem("1 settimana") { mute(24 * 7) })
+            sub.addItem(BlockMenuItem("Sempre") { model.chatAction(id, .mute(until: -1)) })
+            let item = NSMenuItem(title: "Silenzia notifiche", action: nil, keyEquivalent: "")
+            item.submenu = sub
+            items.append(item)
+        }
+        items.append(BlockMenuItem(chat.archived ? "Rimuovi dall'archivio" : "Archivia chat") {
+            model.chatAction(id, chat.archived ? .unarchive : .archive)
+        })
+        if id.hasSuffix("@s.whatsapp.net"), let number = id.split(separator: "@").first {
+            items.append(BlockMenuItem("Copia numero") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("+" + number, forType: .string)
+            })
+        }
+        items.append(.separator())
+        items.append(BlockMenuItem("Svuota chat…") {
+            confirm(PendingChatAction(chatId: id, action: .clear, title: "Svuotare \(chat.title)?",
+                                      message: "I messaggi verranno eliminati su questo Mac e sul telefono.",
+                                      button: "Svuota chat"))
+        })
+        items.append(BlockMenuItem("Elimina chat…") {
+            confirm(PendingChatAction(chatId: id, action: .delete, title: "Eliminare \(chat.title)?",
+                                      message: "La chat e i suoi messaggi verranno eliminati su questo Mac e sul telefono.",
+                                      button: "Elimina chat"))
+        })
+        return items
+    }
+}
+
+/// One row of the chat list: photo, name, time, last message, badges.
+final class ChatCell: NSTableCellView {
+    private let avatar = AvatarView()
+    private let title = ChatCell.label(.systemFont(ofSize: NSFont.systemFontSize))
+    private let time = ChatCell.label(.preferredFont(forTextStyle: .caption1))
+    private let preview = ChatCell.label(.preferredFont(forTextStyle: .callout))
+    private let badge = BadgeView()
+    private let muted = NSImageView()
+    private let pin = NSImageView()
+    private var chat: ChatSummary?
+    private var activity: String?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        title.lineBreakMode = .byTruncatingTail
+        preview.lineBreakMode = .byTruncatingTail
+        time.alignment = .right
+        for (view, name) in [(muted, "bell.slash.fill"), (pin, "pin.fill")] {
+            view.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 9, weight: .regular))
+            view.contentTintColor = .tertiaryLabelColor
+        }
+        for v in [avatar, title, time, preview, badge, muted, pin] as [NSView] { addSubview(v) }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func label(_ font: NSFont) -> NSTextField {
+        let label = NSTextField(labelWithString: "")
+        label.font = font
+        label.maximumNumberOfLines = 1
+        label.cell?.truncatesLastVisibleLine = true
+        return label
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { if let chat { apply(chat) } }
+    }
+
+    func configure(_ chat: ChatSummary, activity: String?, model: AppModel, online: Bool) {
+        let photoChanged = self.chat?.id != chat.id
+        self.chat = chat
+        self.activity = activity
+        if photoChanged { avatar.configure(title: chat.title, id: chat.id, isGroup: chat.isGroup) }
+        avatar.load(chat.id, core: model.core, online: online)
+        apply(chat)
+        needsLayout = true
+    }
+
+    /// Texts and colors; white on the selected (emphasized) row, as in a sidebar.
+    private func apply(_ chat: ChatSummary) {
+        let selected = backgroundStyle == .emphasized
+        let accent = NSColor(Palette.accent)
+        let unread = chat.unreadCount > 0
+        title.stringValue = chat.title
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: unread ? .semibold : .regular)
+        title.textColor = selected ? .white : .labelColor
+        time.stringValue = Formatters.listTime(chat.lastMessageAt)
+        time.textColor = selected ? .white.withAlphaComponent(0.85) : (unread ? accent : .secondaryLabelColor)
+        preview.attributedStringValue = previewText(chat, selected: selected, accent: accent)
+        badge.isHidden = !unread
+        if unread { badge.configure("\(chat.unreadCount)", color: chat.muted ? .secondaryLabelColor : accent) }
+        muted.isHidden = !chat.muted
+        pin.isHidden = !chat.pinned
+        let iconColor: NSColor = selected ? .white.withAlphaComponent(0.7) : .tertiaryLabelColor
+        muted.contentTintColor = iconColor
+        pin.contentTintColor = iconColor
+        setAccessibilityLabel([chat.title, unread ? "\(chat.unreadCount) non letti" : nil, activity ?? chat.lastMessagePreview]
+            .compactMap { $0 }.joined(separator: ", "))
+    }
+
+    private func previewText(_ chat: ChatSummary, selected: Bool, accent: NSColor) -> NSAttributedString {
+        let font = preview.font ?? .preferredFont(forTextStyle: .callout)
+        if let activity {
+            return NSAttributedString(string: activity, attributes: [.font: font, .foregroundColor: selected ? .white : accent])
+        }
+        let gray: NSColor = selected ? .white.withAlphaComponent(0.8) : .secondaryLabelColor
+        let out = NSMutableAttributedString()
+        if chat.lastMessageFromMe {
+            let tick = selected ? NSColor.white : .secondaryLabelColor
+            func symbol(_ name: String, _ color: NSColor, kern: CGFloat = 0) {
+                guard let image = NativeBubble.symbolImage(name, color, size: 9, weight: .semibold) else { return }
+                let a = NSTextAttachment()
+                a.image = image
+                let s = NSMutableAttributedString(attachment: a)
+                if kern != 0 { s.addAttribute(.kern, value: kern, range: NSRange(location: 0, length: s.length)) }
+                out.append(s)
+            }
+            switch chat.lastMessageStatus {
+            case .pending: symbol("clock", tick)
+            case .sent: symbol("checkmark", tick)
+            case .delivered: symbol("checkmark", tick, kern: -6); symbol("checkmark", tick)
+            case .read:
+                let blue = selected ? NSColor.white : NSColor(Palette.readTicks)
+                symbol("checkmark", blue, kern: -6); symbol("checkmark", blue)
+            case .failed: symbol("exclamationmark.circle.fill", .systemRed)
+            }
+            out.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        }
+        out.append(NSAttributedString(string: chat.lastMessagePreview ?? " ", attributes: [.font: font, .foregroundColor: gray]))
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        let left: CGFloat = 8, right: CGFloat = 10
+        avatar.frame = NSRect(x: left, y: (h - 42) / 2, width: 42, height: 42)
+        let textX = left + 42 + 10
+        let topY = h / 2 + 1
+        let timeWidth = ceil(time.intrinsicContentSize.width)
+        time.frame = NSRect(x: w - right - timeWidth, y: topY, width: timeWidth, height: 16)
+        title.frame = NSRect(x: textX, y: topY - 1, width: max(0, w - right - timeWidth - 4 - textX), height: 18)
+
+        var trailing = w - right
+        let bottomY = h / 2 - 19
+        if !badge.isHidden {
+            let size = badge.fittingSize
+            trailing -= size.width
+            badge.frame = NSRect(x: trailing, y: bottomY + 1, width: size.width, height: size.height)
+            trailing -= 4
+        }
+        for icon in [pin, muted] where !icon.isHidden {
+            trailing -= 11
+            icon.frame = NSRect(x: trailing, y: bottomY + 2, width: 11, height: 14)
+            trailing -= 3
+        }
+        preview.frame = NSRect(x: textX, y: bottomY, width: max(0, trailing - textX - 2), height: 18)
+    }
+}
+
+/// A round photo, or initials on a colored circle while there is none.
+final class AvatarView: NSView {
+    private let image = NSImageView()
+    private let initials = NSTextField(labelWithString: "")
+    private let symbol = NSImageView()
+    private var id: String?
+    private var loading: Task<Void, Never>?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        image.imageScaling = .scaleProportionallyUpOrDown
+        initials.alignment = .center
+        initials.textColor = NSColor.labelColor.withAlphaComponent(0.9)
+        symbol.contentTintColor = NSColor.labelColor.withAlphaComponent(0.9)
+        for v in [initials, symbol, image] { addSubview(v) }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(title: String, id: String, isGroup: Bool) {
+        self.id = id
+        layer?.backgroundColor = NSColor(Palette.tint(for: id)).withAlphaComponent(0.35).cgColor
+        let words = title.split(separator: " ").filter { $0.first?.isLetter ?? false }
+        let text = words.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+        initials.stringValue = text
+        initials.isHidden = text.isEmpty
+        symbol.isHidden = !text.isEmpty
+        symbol.image = NSImage(systemSymbolName: isGroup ? "person.3.fill" : "person.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: isGroup ? 13 : 17, weight: .regular))
+        image.image = AvatarStore.shared.cached(id)
+        image.isHidden = image.image == nil
+    }
+
+    /// Shows the cached photo now; fetches it when missing.
+    func load(_ id: String, core: TappoCore?, online: Bool) {
+        if let cached = AvatarStore.shared.cached(id) {
+            image.image = cached
+            image.isHidden = false
+            return
+        }
+        loading?.cancel()
+        loading = Task { @MainActor [weak self] in
+            guard let fetched = await AvatarStore.shared.load(id, core: core, online: online),
+                  let self, self.id == id, !Task.isCancelled else { return }
+            self.image.image = fetched
+            self.image.isHidden = false
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.width / 2
+        image.frame = bounds
+        symbol.frame = bounds
+        initials.font = .systemFont(ofSize: bounds.width * 0.38, weight: .semibold)
+        let h = ceil(initials.intrinsicContentSize.height)
+        initials.frame = NSRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
+    }
+}
+
+/// The unread count in a colored capsule.
+final class BadgeView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .bold)
+        label.textColor = .black
+        label.alignment = .center
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ text: String, color: NSColor) {
+        label.stringValue = text
+        layer?.backgroundColor = color.cgColor
+        needsLayout = true
+    }
+
+    override var fittingSize: NSSize {
+        let s = label.intrinsicContentSize
+        return NSSize(width: max(ceil(s.width) + 12, 18), height: 16)
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.height / 2
+        let h = ceil(label.intrinsicContentSize.height)
+        label.frame = NSRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
+    }
+}

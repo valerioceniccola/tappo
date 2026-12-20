@@ -87,6 +87,9 @@ final class AppModel {
         #if DEBUG
         // Development aid: `-TappoOpenChat <id>` opens a chat at launch.
         if let id = UserDefaults.standard.string(forKey: "TappoOpenChat") { selectedChatId = id }
+        // `-TappoListFilter Archiviate` and `-TappoListSearch <text>`: the chat list as shown then.
+        if let raw = UserDefaults.standard.string(forKey: "TappoListFilter"), let f = ChatFilter(rawValue: raw) { filter = f }
+        if let text = UserDefaults.standard.string(forKey: "TappoListSearch") { searchText = text }
         #if DEBUG
         // `-TappoPrepare <file>` logs what would be sent for a file (nothing is sent).
         if let path = UserDefaults.standard.string(forKey: "TappoPrepare") {
