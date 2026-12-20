@@ -25,15 +25,15 @@ enum NativeBubble {
     /// time and ticks, which sit on its last line when they fit.
     static func body(_ m: ChatMessage, size: CGFloat) -> NSAttributedString {
         let out = NSMutableAttributedString(attributedString: formatted(m.text ?? "", size: size))
-        out.append(NSAttributedString(string: "  " + metaPlaceholder(m), attributes: [
-            .font: caption2, .foregroundColor: NSColor.clear,
-        ]))
+        // An empty box exactly as wide as the time and ticks: wrapped like a
+        // word, so they never overlap the text.
+        let width = ceil(self.size(meta(m), width: .greatestFiniteMagnitude, lines: 1).width) + 6
+        let box = NSTextAttachment()
+        box.image = NSImage(size: NSSize(width: width, height: 1))
+        box.bounds = NSRect(x: 0, y: 0, width: width, height: 1)
+        out.append(NSAttributedString(string: " ", attributes: [.font: NSFont.systemFont(ofSize: size)]))
+        out.append(NSAttributedString(attachment: box))
         return out
-    }
-
-    static func metaPlaceholder(_ m: ChatMessage) -> String {
-        (m.starred ? "\u{2003}" : "") + (m.edited ? "modificato " : "") + Formatters.bubbleTime(m.timestamp)
-            + (m.fromMe ? "\u{2003}\u{2003}" : "")
     }
 
     private static let formattedCache = NSCache<NSString, NSAttributedString>()
