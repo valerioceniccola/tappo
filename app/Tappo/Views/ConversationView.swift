@@ -86,12 +86,19 @@ struct ConversationView: View {
         // WhatsApp for Mac's header: profile on the left, the pinned
         // message in the middle, the buttons on the right, each a glass
         // capsule of the toolbar; the messages run on under it.
-        .inspector(isPresented: $showingInfo) {
-            if let chat {
+        // A panel over the right of the chat, not an inspector column: the
+        // inspector took its room from the window and folded the sidebar.
+        .overlay(alignment: .trailing) {
+            if showingInfo, let chat {
                 ChatInfoView(chat: chat, onClose: { showingInfo = false })
-                    .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
+                    .frame(width: 320)
+                    .frame(maxHeight: .infinity)
+                    .background(.regularMaterial)
+                    .overlay(alignment: .leading) { Divider() }
+                    .transition(.move(edge: .trailing))
             }
         }
+        .animation(.easeOut(duration: 0.2), value: showingInfo)
         .modifier(HiddenTitle(title: chat?.title ?? ""))
         .task(id: "\(chatId)|\(model.pendingJump?.messageId ?? "")") {
             guard let target = model.pendingJump, target.chatId == chatId else { return }
@@ -170,6 +177,7 @@ struct ConversationView: View {
             let opened = model.openedUnread.chatId == chatId ? model.openedUnread.count : 0
             if unseen != opened { unseen = opened }
             if askedPhone { askedPhone = false }
+            if showingInfo { showingInfo = false }
             if phoneGaveUp { phoneGaveUp = false }
             if !draft.isEmpty { draft = "" }
             if model.replyingTo != nil { model.replyingTo = nil }

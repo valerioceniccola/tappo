@@ -1,8 +1,7 @@
 import AppKit
-import Security
 
 /// GIF search for "@gif" in the composer. The user's own GIPHY key lives
-/// in the Keychain, never in the app or the repository; nothing is asked
+/// in a private file in Application Support, never in the repository; nothing is asked
 /// of GIPHY until "@gif" is typed.
 enum Giphy {
     struct Gif: Identifiable, Hashable {
@@ -18,29 +17,40 @@ enum Giphy {
 
     // MARK: - Key
 
-    private static let service = "com.valerioceniccola.tappo.giphy"
+    /// A file only the user can read, in Tappo's own folder. Not the
+    /// Keychain: every rebuilt copy of the app is signed differently and
+    /// the Keychain asked for the Mac password each time.
+    private static var file: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Tappo/giphy-key")
+    }
+
+    /// Read once and kept in memory; nothing is read until it is needed.
+    private static var cached: String??
 
     static var key: String? {
         get {
-            let query: [CFString: Any] = [
-                kSecClass: kSecClassGenericPassword, kSecAttrService: service,
-                kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
-            ]
-            var item: CFTypeRef?
-            guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-                  let data = item as? Data, let text = String(data: data, encoding: .utf8),
-                  !text.isEmpty else { return nil }
-            return text
+            if let cached { return cached }
+            let text = (try? String(contentsOf: file, encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = (text?.isEmpty ?? true) ? nil : text
+            cached = .some(value)
+            return value
         }
         set {
-            let base: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service]
-            SecItemDelete(base as CFDictionary)
             let value = newValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !value.isEmpty else { return }
-            var add = base
-            add[kSecValueData] = Data(value.utf8)
-            add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
-            SecItemAdd(add as CFDictionary, nil)
+            let fm = FileManager.default
+            if value.isEmpty {
+                try? fm.removeItem(at: file)
+                cached = .some(nil)
+                return
+            }
+            try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // Created with 0600 before the key is written into it.
+            fm.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            try? Data(value.utf8).write(to: file)
+            cached = .some(value)
         }
     }
 

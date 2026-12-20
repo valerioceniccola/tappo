@@ -43,12 +43,18 @@ struct ChatInfoView: View {
             }
             .padding(16)
         }
-        .toolbar {
-            ToolbarItem {
-                Button(action: onClose) { Image(systemName: "xmark") }
-                    .keyboardShortcut(.cancelAction)
-                    .help("Chiudi i dettagli (Esc)")
+        // In the panel, not the toolbar: a toolbar item here showed up in
+        // the window's toolbar even with the panel closed.
+        .overlay(alignment: .topTrailing) {
+            Button(action: onClose) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(.secondary)
             }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .help("Chiudi i dettagli (Esc)")
+            .padding(12)
         }
         .task(id: chat.id) { await load() }
     }
@@ -217,14 +223,29 @@ struct ChatInfoView: View {
 /// A square photo or video frame from the thumbnail the message carries.
 private struct Thumbnail: View {
     let message: ChatMessage
+    @Environment(AppModel.self) private var model
+    @State private var loaded: NSImage?
 
     var body: some View {
         Color.secondary.opacity(0.15)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let data = message.media?.thumbnail, let image = NSImage(data: data) {
+                // The downloaded photo when there is one (many messages
+                // carry no small preview), else the preview they carry.
+                if let image = loaded ?? ImageLoader.thumbnail(message.media?.thumbnail) {
                     Image(nsImage: image).resizable().scaledToFill()
                 }
+            }
+            .task(id: message.id) {
+                guard message.kind == .image, ImageLoader.thumbnail(message.media?.thumbnail) == nil || message.media?.cachedPath != nil else { return }
+                var path = message.media?.cachedPath
+                if path == nil, let core = model.core {
+                    // As the chat itself would: photos come in by themselves.
+                    let chatId = message.chatId, id = message.id
+                    path = await Background.download { try? core.downloadMedia(chatId: chatId, messageId: id) }
+                }
+                guard let path else { return }
+                loaded = await ImageLoader.load(path, maxPixel: 200)
             }
             .overlay(alignment: .bottomLeading) {
                 if message.kind == .video {

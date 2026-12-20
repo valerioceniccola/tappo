@@ -174,7 +174,7 @@ private struct AccountSettings: View {
     }
 }
 
-/// The user's own GIPHY key for "@gif", kept in the Keychain.
+/// The user's own GIPHY key for "@gif", kept in a private file of Tappo.
 private struct GiphyKeyField: View {
     @State private var key = Giphy.key ?? ""
     @State private var visible = false
@@ -206,10 +206,12 @@ private struct GiphyKeyField: View {
                         .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || state == .checking)
                 }
                 status
-                Text("Scrivi \"@gif\" e una parola nella chat per cercare le GIF. La chiave è gratuita su developers.giphy.com e resta nel Portachiavi del Mac.")
+                Text("Scrivi \"@gif\" e una parola nella chat per cercare le GIF. La chiave è gratuita su developers.giphy.com e resta solo su questo Mac, nella cartella di Tappo.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
