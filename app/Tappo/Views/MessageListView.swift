@@ -27,6 +27,8 @@ struct MessageListView: NSViewRepresentable {
     /// line goes above them, and the chat opens there.
     var unreadCount = 0
     var onJump: (String) -> Void = { _ in }
+    /// Height of the toolbar the list runs under.
+    var topInset: CGFloat = 0
 
     func makeCoordinator() -> Panes { Panes() }
     typealias Coordinator = Panes
@@ -85,6 +87,10 @@ struct MessageListView: NSViewRepresentable {
                     panes.removeFirst().scroll.removeFromSuperview()
                 }
                 if index != nil { pane.coordinator.activated(view) }
+            }
+            if let scroll = panes.last?.scroll, scroll.contentInsets.top != 10 + view.topInset {
+                scroll.contentInsets.top = 10 + view.topInset
+                scroll.scrollerInsets.top = view.topInset
             }
             panes.last?.coordinator.update(view)
         }
@@ -403,9 +409,11 @@ struct MessageListView: NSViewRepresentable {
                         return cell
                     }()
                 let onReply = parent.onReply
-                cell.configure(message, showSender: showSender, context: .init(
+                var context = NativeTextCell.Context(
                     model: parent.model, isGroup: parent.isGroup, pinned: pinnedIds.contains(message.id),
-                    onReply: { onReply(message) }, onJump: parent.onJump))
+                    onReply: { onReply(message) }, onJump: parent.onJump)
+                context.tail = endsRun(at: row)
+                cell.configure(message, showSender: showSender, context: context)
                 return cell
             }
             let id = NSUserInterfaceItemIdentifier("cell")
@@ -519,6 +527,15 @@ struct MessageListView: NSViewRepresentable {
             if Self.heights.count > 4000 { Self.heights.removeAll(keepingCapacity: true) }
             Self.heights[key] = height
             return height
+        }
+
+        /// Whether the message at `row` is the last of its sender's run.
+        private func endsRun(at row: Int) -> Bool {
+            guard row + 1 < rows.count else { return true }
+            switch rows[row + 1] {
+            case .message(_, let showSender), .album(_, let showSender): return showSender
+            default: return true
+            }
         }
 
         func tableViewColumnDidResize(_ notification: Notification) {

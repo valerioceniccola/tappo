@@ -295,7 +295,8 @@ enum NativeBubble {
                 l.quoteText = l.quoteText.map { NSRect(x: $0.minX, y: $0.minY, width: finalInner - 21, height: $0.height) }
             }
         }
-        l.body = NSRect(x: 12, y: y, width: finalInner, height: bodyHeight)
+        // The field draws its text 2 pt in: 10 here is Messages' 12 on screen.
+        l.body = NSRect(x: 10, y: y, width: finalInner + 4, height: bodyHeight)
         y += bodyHeight
         y += l.metaOwnLine ? metaSize.height + 5 : 6
         let outer = finalInner + 24
@@ -335,6 +336,8 @@ final class NativeTextCell: NSTableCellView {
         let pinned: Bool
         let onReply: () -> Void
         let onJump: (String) -> Void
+        /// Last bubble of a run from one sender: drawn with Messages' tail.
+        var tail = false
     }
 
     private(set) var message: ChatMessage?
@@ -393,8 +396,12 @@ final class NativeTextCell: NSTableCellView {
         laidOutWidth = bounds.width
         let l = NativeBubble.layout(m, showSender: showSender, isGroup: c.isGroup, width: bounds.width)
 
-        bubble.frame = l.bubble
+        // The view reaches past the bubble on the outer side for the tail.
+        bubble.frame = m.fromMe
+            ? NSRect(x: l.bubble.minX, y: l.bubble.minY, width: l.bubble.width + BubbleBackground.tailWidth, height: l.bubble.height)
+            : NSRect(x: l.bubble.minX - BubbleBackground.tailWidth, y: l.bubble.minY, width: l.bubble.width + BubbleBackground.tailWidth, height: l.bubble.height)
         bubble.fromMe = m.fromMe
+        bubble.tail = c.tail
         bubble.needsDisplay = true
 
         sender.isHidden = l.sender == nil
@@ -539,12 +546,37 @@ private final class BodyField: NSTextField {
     }
 }
 
+/// The bubble, a pill for one line, with Messages' tail at the bottom
+/// outer corner on the last bubble of a run.
 private final class BubbleBackground: NSView {
+    static let tailWidth: CGFloat = 6
     var fromMe = false
+    var tail = false
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         NSColor(fromMe ? Palette.outgoing : Palette.incoming).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 17, yRadius: 17).fill()
+        let w = Self.tailWidth
+        let r = fromMe
+            ? NSRect(x: 0, y: 0, width: bounds.width - w, height: bounds.height)
+            : NSRect(x: w, y: 0, width: bounds.width - w, height: bounds.height)
+        let radius = min(17, r.height / 2)
+        NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
+        guard tail else { return }
+        // Drawn for the right side, mirrored for bubbles on the left.
+        let p = NSBezierPath()
+        let e = r.maxX, b = r.maxY
+        p.move(to: NSPoint(x: e - 1, y: b - 15))
+        p.curve(to: NSPoint(x: e + w - 0.5, y: b - 0.3),
+                controlPoint1: NSPoint(x: e - 1, y: b - 5), controlPoint2: NSPoint(x: e + 2, y: b - 1.2))
+        p.curve(to: NSPoint(x: e - 13, y: b - 2.5),
+                controlPoint1: NSPoint(x: e - 2, y: b + 0.8), controlPoint2: NSPoint(x: e - 8, y: b - 0.5))
+        p.close()
+        if !fromMe {
+            var flip = AffineTransform(translationByX: bounds.width, byY: 0)
+            flip.scale(x: -1, y: 1)
+            p.transform(using: flip)
+        }
+        p.fill()
     }
 }
 

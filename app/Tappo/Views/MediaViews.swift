@@ -668,9 +668,10 @@ struct AudioMessageView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 30, alignment: .trailing)
-                if isCurrent || hovering {
-                    speedButton
-                }
+                // Always in the layout, so hovering moves nothing.
+                speedButton
+                    .opacity(isCurrent || hovering ? 1 : 0)
+                    .allowsHitTesting(isCurrent || hovering)
             }
             if fetcher.failure == .expired {
                 Text("Premi ▶ per riscaricarlo").font(.caption2).foregroundStyle(.secondary)

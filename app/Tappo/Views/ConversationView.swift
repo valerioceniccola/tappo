@@ -201,6 +201,9 @@ struct ConversationView: View {
             // no band of window background between the sidebar and the chat.
             WallpaperView()
                 .ignoresSafeArea(edges: [.top, .leading])
+            // The messages run on under the toolbar, as in Messages: the
+            // list reaches the top and starts its content below the bar.
+            GeometryReader { geo in
             MessageListView(
                 chatId: chatId,
                 // Right after switching, the state still holds the previous
@@ -215,8 +218,11 @@ struct ConversationView: View {
                 pinnedIds: Set(pinned.map(\.messageId)),
                 revealRequest: reveal,
                 unreadCount: model.openedUnread.chatId == chatId ? model.openedUnread.count : 0,
-                onJump: { jump(to: $0) }
+                onJump: { jump(to: $0) },
+                topInset: geo.safeAreaInsets.top
             )
+            .ignoresSafeArea(edges: .top)
+            }
             }
             .overlay {
                 if messages.isEmpty {
