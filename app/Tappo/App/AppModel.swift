@@ -116,7 +116,12 @@ final class AppModel {
     #if DEBUG
     private func snapshot(to path: String) {
         guard let id = selectedChatId,
-              let messages = try? core?.messages(chatId: id, beforeTimestamp: nil, limit: 14) else { return }
+              var messages = try? core?.messages(chatId: id, beforeTimestamp: nil, limit: 400) else { return }
+        // `-TappoSnapshotReplies YES`: only short replies, to check quotes.
+        if UserDefaults.standard.bool(forKey: "TappoSnapshotReplies") {
+            messages = messages.filter { $0.replyPreview != nil && ($0.text?.count ?? 99) < 25 }
+        }
+        messages = Array(messages.suffix(14))
         let isGroup = chats.first { $0.id == id }?.isGroup ?? id.hasSuffix("@g.us")
         let view = VStack(spacing: 2) {
             ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in

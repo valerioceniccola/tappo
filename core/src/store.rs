@@ -80,6 +80,7 @@ pub struct NewMessage {
     pub status: MessageStatus,
     pub reply_to_id: Option<String>,
     pub reply_preview: Option<String>,
+    pub reply_sender_id: Option<String>,
     pub raw: Option<Vec<u8>>,
 }
 
@@ -187,6 +188,27 @@ impl Store {
             .exists([])?;
         if !has_hidden {
             conn.execute_batch("ALTER TABLE chats ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;")?;
+        }
+        // Quoted authors, read once from the stored protobufs of older replies.
+        let has_reply_sender: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'reply_sender_id'")?
+            .exists([])?;
+        if !has_reply_sender {
+            conn.execute_batch("ALTER TABLE messages ADD COLUMN reply_sender_id TEXT;")?;
+            let rows: Vec<(String, String, Vec<u8>)> = conn
+                .prepare("SELECT chat_id, id, raw FROM messages WHERE reply_to_id IS NOT NULL AND raw IS NOT NULL")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let tx = conn.unchecked_transaction()?;
+            {
+                let mut update = tx.prepare("UPDATE messages SET reply_sender_id = ?3 WHERE chat_id = ?1 AND id = ?2")?;
+                for (chat, id, raw) in rows {
+                    if let Some(sender) = crate::convert::reply_sender_of(&raw) {
+                        update.execute(params![chat, id, sender])?;
+                    }
+                }
+            }
+            tx.commit()?;
         }
         Ok(Self { conn })
     }
@@ -301,8 +323,8 @@ impl Store {
         })?;
         let inserted = self.conn.execute(
             "INSERT INTO messages (chat_id, id, sender_id, sender_name, from_me, ts, kind, text,
-                                   status, reply_to_id, reply_preview, raw)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                                   status, reply_to_id, reply_preview, raw, reply_sender_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(chat_id, id) DO NOTHING",
             params![
                 m.chat_id,
@@ -317,6 +339,7 @@ impl Store {
                 m.reply_to_id,
                 m.reply_preview,
                 m.raw,
+                m.reply_sender_id,
             ],
         )? > 0;
         if !inserted {
@@ -646,7 +669,8 @@ impl Store {
                     m.reply_to_id, m.reply_preview,
                     (SELECT group_concat(emoji, '') FROM reactions r
                       WHERE r.chat_id = m.chat_id AND r.message_id = m.id),
-                    q.from_me, q.sender_id,
+                    COALESCE(q.from_me, rs.canonical = (SELECT value FROM meta WHERE key = 'own_jid')),
+                    COALESCE(q.sender_id, rs.canonical),
                     COALESCE({}, NULLIF(q.sender_name, '')),
                     (SELECT r.emoji FROM reactions r
                       WHERE r.chat_id = m.chat_id AND r.message_id = m.id
@@ -656,10 +680,15 @@ impl Store {
                               OR instr(m.raw, X'B00101') > 0 THEN m.raw END
              FROM messages m
              LEFT JOIN messages q ON q.chat_id = m.chat_id AND q.id = m.reply_to_id
+             LEFT JOIN (SELECT m2.chat_id, m2.id,
+                               COALESCE((SELECT a.canonical FROM aliases a WHERE a.alias = m2.reply_sender_id),
+                                        m2.reply_sender_id) AS canonical
+                        FROM messages m2 WHERE m2.chat_id = ?1 AND m2.reply_sender_id IS NOT NULL) rs
+                    ON rs.chat_id = m.chat_id AND rs.id = m.id
              WHERE m.chat_id = ?1 AND m.ts < ?2
              ORDER BY m.ts DESC LIMIT ?3",
             name_sql("m.sender_id"),
-            name_sql("q.sender_id")
+            name_sql("COALESCE(q.sender_id, rs.canonical)")
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(
@@ -900,6 +929,27 @@ mod tests {
         s.delete_message("1@s.whatsapp.net", "ABC").unwrap();
         let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
         assert!(m.deleted && m.text.is_none() && m.reactions.is_empty());
+    }
+
+    #[test]
+    fn quote_author_without_the_quoted_message() {
+        let s = Store::open_in_memory().unwrap();
+        s.add_alias("777@lid", "39777@s.whatsapp.net").unwrap();
+        s.set_push_name("39777@s.whatsapp.net", "Christian").unwrap();
+        s.insert_message(&NewMessage {
+            chat_id: "g@g.us".into(),
+            id: "R".into(),
+            sender_id: "39777@s.whatsapp.net".into(),
+            timestamp: 10,
+            text: Some("riman a facc".into()),
+            reply_to_id: Some("OLD".into()),
+            reply_preview: Some("ma com'è possibile".into()),
+            reply_sender_id: Some("777@lid".into()),
+            ..Default::default()
+        }, false).unwrap();
+        let m = &s.messages("g@g.us", None, 10).unwrap()[0];
+        assert_eq!(m.reply_sender_name.as_deref(), Some("Christian"));
+        assert!(!m.reply_from_me);
     }
 
     #[test]

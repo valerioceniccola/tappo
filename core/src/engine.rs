@@ -1132,6 +1132,7 @@ impl Inner {
                     status: if src.is_from_me { MessageStatus::Sent } else { MessageStatus::Delivered },
                     reply_to_id: c.reply_to_id,
                     reply_preview: c.reply_preview,
+                    reply_sender_id: c.reply_sender.map(|s| store.canonical(&s)),
                     raw: Some(protobuf_codec::message_to_vec(m.message.get_base_message())),
                 };
                 if store.insert_message(&msg, true).unwrap_or(false) && !msg.from_me {
@@ -1300,6 +1301,7 @@ impl Inner {
                             status,
                             reply_to_id: c.reply_to_id,
                             reply_preview: c.reply_preview,
+                    reply_sender_id: c.reply_sender.map(|s| store.canonical(&s)),
                             raw: Some(protobuf_codec::message_to_vec(message.get_base_message())),
                         },
                         false,

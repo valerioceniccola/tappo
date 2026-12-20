@@ -27,6 +27,9 @@ pub struct Content {
     pub text: Option<String>,
     pub reply_to_id: Option<String>,
     pub reply_preview: Option<String>,
+    /// Who wrote the quoted message (ContextInfo.participant), so the quote
+    /// can be signed even when that message is not stored here.
+    pub reply_sender: Option<String>,
 }
 
 pub fn parse(message: &wa::Message) -> Parsed {
@@ -141,6 +144,7 @@ fn content(message: &wa::Message) -> Content {
         && let Some(quoted) = ctx.quoted_message.as_option()
     {
         c.reply_to_id = Some(stanza_id.clone());
+        c.reply_sender = ctx.participant.clone().filter(|p| !p.is_empty());
         let q = content(quoted);
         c.reply_preview = Some(preview_text(q.kind, q.text.as_deref()));
     }
@@ -301,4 +305,11 @@ pub fn document(m: &wa::Message) -> Option<&wa::message::DocumentMessage> {
             .and_then(|f| f.message.as_option())
             .and_then(|inner| inner.document_message.as_option())
     })
+}
+
+/// The quoted author of a stored message, from its encoded protobuf.
+pub fn reply_sender_of(raw: &[u8]) -> Option<String> {
+    let m = protobuf_codec::message_decode(raw).ok()?;
+    let ctx = m.get_base_message().context_info()?;
+    ctx.participant.clone().filter(|p| !p.is_empty())
 }
