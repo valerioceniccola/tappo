@@ -1230,6 +1230,26 @@ impl Inner {
                 }
                 self.listener.on_connection_state(ConnectionState::Connected);
                 self.load_group_names(&client).await;
+                // Once: replay the phone's settings from the start, so stars
+                // set before this version of Tappo arrive too.
+                let done = self.store.lock().unwrap().flag("appstate_replayed_v1");
+                if !done {
+                    let me = self.clone();
+                    let client = client.clone();
+                    tokio::spawn(async move {
+                        use whatsapp_rust::{AppStateResyncMode, WAPatchName};
+                        let collections = [WAPatchName::Regular, WAPatchName::RegularHigh, WAPatchName::RegularLow];
+                        match client.resync_app_state(collections, AppStateResyncMode::Snapshot).await {
+                            Ok(report) if report.all_synced() => {
+                                let _ = me.store.lock().unwrap().set_flag("appstate_replayed_v1");
+                                log("app state replayed");
+                                me.listener.on_chats_changed();
+                            }
+                            Ok(_) => log("app state replay: some collections still stale"),
+                            Err(e) => log(&format!("app state replay: {e}")),
+                        }
+                    });
+                }
             }
             Event::Disconnected(_) => self.listener.on_connection_state(ConnectionState::Disconnected),
             Event::LoggedOut(_) => {

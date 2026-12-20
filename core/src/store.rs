@@ -627,6 +627,21 @@ impl Store {
     }
 
     /// Our own address, so our reaction can be told apart from others'.
+    /// A one-time job already done (see `set_flag`).
+    pub fn flag(&self, key: &str) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM meta WHERE key = ?1", [key], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    pub fn set_flag(&self, key: &str) -> rusqlite::Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')", [key])?;
+        Ok(())
+    }
+
     pub fn own_jid(&self) -> Option<String> {
         self.conn
             .query_row("SELECT value FROM meta WHERE key = 'own_jid'", [], |r| r.get(0))
