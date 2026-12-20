@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use whatsapp_rust::prelude::*;
 use whatsapp_rust::wacore_binary::jid::JidExt;
@@ -25,6 +25,8 @@ pub struct TappoCore {
 
 struct Inner {
     data_dir: PathBuf,
+    /// Set after a failed photo lookup (likely rate limiting).
+    avatar_backoff: Mutex<Option<std::time::Instant>>,
     store: Mutex<Store>,
     listener: Arc<dyn CoreListener>,
     client: Mutex<Option<Arc<Client>>>,
@@ -60,6 +62,7 @@ impl TappoCore {
             inner: Arc::new(Inner {
                 media,
                 data_dir,
+                avatar_backoff: Mutex::new(None),
                 store: Mutex::new(store),
                 listener,
                 client: Mutex::new(None),
@@ -139,6 +142,74 @@ impl TappoCore {
 
     /// Downloads the media of a message into the cache (or finds it there)
     /// and returns the file path. Blocks: call it off the main thread.
+    /// The cached profile photo of a chat, if there is one. Never waits.
+    pub fn avatar_path(&self, chat_id: String) -> Option<String> {
+        let path = self.avatar_file(&chat_id);
+        path.exists().then(|| path.to_string_lossy().into_owned())
+    }
+
+    /// Fetches a chat's small profile photo when the cached one is missing or
+    /// older than three days, and returns its path (None: no photo, or not
+    /// visible to us). Blocks: call from a background thread.
+    pub fn fetch_avatar(&self, chat_id: String) -> Result<Option<String>, CoreError> {
+        const FRESH: Duration = Duration::from_secs(3 * 24 * 3600);
+        let path = self.avatar_file(&chat_id);
+        let none = path.with_extension("none");
+        let fresh = |p: &std::path::Path| {
+            std::fs::metadata(p)
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().unwrap_or_default() < FRESH)
+        };
+        if fresh(&path) {
+            return Ok(Some(path.to_string_lossy().into_owned()));
+        }
+        if fresh(&none) {
+            return Ok(None);
+        }
+        {
+            let until = *self.inner.avatar_backoff.lock().unwrap();
+            if until.is_some_and(|t| std::time::Instant::now() < t) {
+                return Ok(path.exists().then(|| path.to_string_lossy().into_owned()));
+            }
+        }
+        let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
+        let target = if jid.is_group() { ProfilePictureTarget::Group(&jid) } else { ProfilePictureTarget::Contact(&jid) };
+        let lookup = self
+            .rt
+            .block_on(client.pictures().lookup(ProfilePictureRequest::new(target, ProfilePictureType::Preview)));
+        let picture = match lookup {
+            Ok(whatsapp_rust::ProfilePictureLookup::Found(p)) => p,
+            Ok(_) => {
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::write(&none, b"");
+                return Ok(None);
+            }
+            Err(e) if e.to_string().contains("not connected") => return Err(CoreError::NotConnected),
+            Err(e) => {
+                // Probably rate limited: leave everyone alone for a while.
+                log(&format!("avatar lookup failed: {e}"));
+                *self.inner.avatar_backoff.lock().unwrap() =
+                    Some(std::time::Instant::now() + Duration::from_secs(120));
+                return Ok(path.exists().then(|| path.to_string_lossy().into_owned()));
+            }
+        };
+        let response = self
+            .rt
+            .block_on(client.http_client().execute(whatsapp_rust::http::HttpRequest::get(picture.url.as_str())))
+            .map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+        if response.status_code != 200 || response.body.is_empty() {
+            return Err(CoreError::MediaUnavailable(format!("status {}", response.status_code)));
+        }
+        let _ = std::fs::create_dir_all(path.parent().unwrap());
+        let part = path.with_extension("part");
+        std::fs::write(&part, &response.body).map_err(|e| CoreError::Storage(e.to_string()))?;
+        std::fs::rename(&part, &path).map_err(|e| CoreError::Storage(e.to_string()))?;
+        let _ = std::fs::remove_file(&none);
+        Ok(Some(path.to_string_lossy().into_owned()))
+    }
+
     pub fn download_media(&self, chat_id: String, message_id: String) -> Result<String, CoreError> {
         let raw = self.inner.store.lock().unwrap().raw_message(&chat_id, &message_id)?;
         let (raw, _) = raw.ok_or_else(|| CoreError::MediaUnavailable("message not stored".into()))?;
@@ -912,4 +983,15 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
 
 fn log(msg: &str) {
     eprintln!("[tappo-core] {msg}");
+}
+
+impl TappoCore {
+    fn avatar_file(&self, chat_id: &str) -> PathBuf {
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for b in chat_id.bytes() {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        self.inner.data_dir.join("avatars").join(format!("{hash:016x}.jpg"))
+    }
 }

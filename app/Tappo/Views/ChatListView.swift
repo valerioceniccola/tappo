@@ -193,10 +193,18 @@ struct Avatar: View {
     var isGroup = false
     var size: CGFloat = 40
 
+    @Environment(AppModel.self) private var model
+    @State private var photo: NSImage?
+
     var body: some View {
         ZStack {
             Circle().fill(Palette.tint(for: id).opacity(0.35))
-            if initials.isEmpty {
+            if let photo {
+                Image(nsImage: photo)
+                    .resizable()
+                    .scaledToFill()
+                    .clipShape(Circle())
+            } else if initials.isEmpty {
                 Image(systemName: isGroup ? "person.3.fill" : "person.fill")
                     .font(.system(size: size * (isGroup ? 0.32 : 0.42)))
             } else {
@@ -206,11 +214,73 @@ struct Avatar: View {
         }
         .foregroundStyle(.primary.opacity(0.9))
         .frame(width: size, height: size)
+        .task(id: "\(id)|\(model.connection == .connected)") {
+            photo = AvatarStore.shared.cached(id)
+            let online = model.connection == .connected
+            if let fetched = await AvatarStore.shared.load(id, core: model.core, online: online) { photo = fetched }
+        }
     }
 
     private var initials: String {
         let words = title.split(separator: " ").filter { $0.first?.isLetter ?? false }
         return words.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+    }
+}
+
+/// Small profile photos: fetched lazily for the rows on screen, kept on disk
+/// by the core and here, decoded and small, in a bounded memory cache.
+@MainActor
+final class AvatarStore {
+    static let shared = AvatarStore()
+
+    private let memory: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 300
+        return cache
+    }()
+    /// Two lookups at a time: WhatsApp rate-limits photo requests.
+    private let queue: OperationQueue = {
+        let q = OperationQueue()
+        q.maxConcurrentOperationCount = 2
+        q.qualityOfService = .utility
+        return q
+    }()
+    private var asked: Set<String> = []
+
+    func cached(_ id: String) -> NSImage? { memory.object(forKey: id as NSString) }
+
+    func load(_ id: String, core: TappoCore?, online: Bool) async -> NSImage? {
+        if let image = cached(id) { return image }
+        guard let core else { return nil }
+        // On disk already: show it now, refresh at most once per launch.
+        if let path = core.avatarPath(chatId: id), let image = Self.decode(path) {
+            memory.setObject(image, forKey: id as NSString)
+            guard !asked.contains(id) else { return image }
+        }
+        guard online, asked.insert(id).inserted else { return cached(id) }
+        let result: Result<String?, Error> = await withCheckedContinuation { done in
+            queue.addOperation {
+                done.resume(returning: Result { try core.fetchAvatar(chatId: id) })
+            }
+        }
+        // Not connected after all: try again next time the row shows.
+        if case .failure = result { asked.remove(id) }
+        guard case .success(let path?) = result, let image = Self.decode(path) else { return cached(id) }
+        memory.setObject(image, forKey: id as NSString)
+        return image
+    }
+
+    /// Decoded at 2× the largest avatar size, never more.
+    private static func decode(_ path: String) -> NSImage? {
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard let source = CGImageSourceCreateWithURL(url, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 112,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+              ] as CFDictionary)
+        else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width / 2, height: image.height / 2))
     }
 }
 
