@@ -29,6 +29,7 @@ private struct GeneralSettings: View {
                     Text("\(Int(textSize)) pt").monospacedDigit().frame(width: 40)
                 }
             }
+            WallpaperSettings()
             Text("Invio manda il messaggio, Maiuscole-Invio va a capo.")
                 .font(.callout)
                 .foregroundStyle(.secondary)

@@ -42,6 +42,9 @@ struct ConversationView: View {
     var body: some View {
         let chat = model.selectedChat
         VStack(spacing: 0) {
+            ZStack {
+            // In the stack rather than as a background, so it stays below the toolbar.
+            WallpaperView()
             MessageListView(
                 chatId: chatId,
                 messages: messages,
@@ -52,6 +55,7 @@ struct ConversationView: View {
                 onBottomChange: { bottom in atBottom = bottom; if bottom { unseen = 0 } },
                 scrollToBottomRequest: scrollRequest
             )
+            }
             .overlay {
                 if messages.isEmpty {
                     VStack(spacing: 8) {
@@ -67,7 +71,6 @@ struct ConversationView: View {
                     .foregroundStyle(.secondary)
                 }
             }
-            .background(Palette.conversationBackground)
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom {
                     Button {

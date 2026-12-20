@@ -43,6 +43,7 @@ struct MessageListView: NSViewRepresentable {
         let scroll = NSScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false

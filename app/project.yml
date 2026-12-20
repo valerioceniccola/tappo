@@ -16,10 +16,17 @@ targets:
     sources:
       - path: Tappo
       - path: Generated/tappo_core.swift
-      # Local-only icon, kept out of git; builds without it use the default.
-      - path: LocalAssets/AppIcon.icns
-        optional: true
-        buildPhase: resources
+    # LocalAssets/ holds files kept out of git (the app icon, the chat
+    # pattern): copied when present, so clean clones build without them.
+    preBuildScripts:
+      - name: Copy local assets
+        basedOnDependencyAnalysis: false
+        script: |
+          dest="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          mkdir -p "$dest"
+          for f in AppIcon.icns ChatPattern.png; do
+            if [ -f "${PROJECT_DIR}/LocalAssets/$f" ]; then cp "${PROJECT_DIR}/LocalAssets/$f" "$dest/"; fi
+          done
     info:
       path: Info.plist
       properties:
