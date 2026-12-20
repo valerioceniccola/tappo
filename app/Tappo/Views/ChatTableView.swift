@@ -231,7 +231,7 @@ final class ChatRowView: NSTableRowView {
         guard !isNextRowSelected else { return }
         NSColor.separatorColor.setFill()
         // From the text to the time's edge, as in Messages.
-        NSRect(x: 68, y: bounds.maxY - 0.5, width: bounds.width - 68 - 18, height: 0.5).fill()
+        NSRect(x: 64, y: bounds.maxY - 0.5, width: bounds.width - 64 - 18, height: 0.5).fill()
     }
 }
 
@@ -400,9 +400,9 @@ final class ChatCell: NSTableCellView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        // Measured on Messages: capsule 8 pt from the sidebar, 40 pt photo
-        // 12 pt inside it, text 8 pt after it, time 10 pt from the right.
-        let left: CGFloat = 20, right: CGFloat = 18
+        // Capsule 8 pt from the sidebar, 40 pt photo 8 pt inside it, text
+        // 8 pt after it, time 10 pt from the right.
+        let left: CGFloat = 16, right: CGFloat = 18
         avatar.frame = NSRect(x: left, y: (h - 40) / 2, width: 40, height: 40)
         let textX = left + 40 + 8
         // Name and time on top, two lines of preview under them.
