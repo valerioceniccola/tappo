@@ -39,15 +39,16 @@ struct MainView: View {
                     // list, and the starred messages.
                     ToolbarItem {
                         Menu {
+                            // As in Messages: the places of the list, the
+                            // current one checked (no more Tutte/Non lette/Gruppi).
                             Picker("Mostra", selection: $model.filter) {
-                                ForEach(ChatFilter.allCases) { filter in
+                                ForEach([ChatFilter.all, .archived]) { filter in
                                     Label(filter.title, systemImage: filter.symbol).tag(filter)
                                 }
                             }
                             .pickerStyle(.inline)
-                            Divider()
                             Button { model.showingStarred = true } label: {
-                                Label("Messaggi importanti", systemImage: "star")
+                                Label("Importanti", systemImage: "star")
                             }
                         } label: {
                             Image(systemName: model.filter == .all

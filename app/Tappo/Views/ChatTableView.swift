@@ -24,7 +24,7 @@ struct ChatTableView: NSViewRepresentable {
         // The row draws its own selection (ChatRowView): the source list's
         // material otherwise turns it gray whenever the window is not key.
         table.selectionHighlightStyle = .none
-        table.rowHeight = 76
+        table.rowHeight = 72
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.backgroundColor = .clear
         table.allowsEmptySelection = true
@@ -231,7 +231,7 @@ final class ChatRowView: NSTableRowView {
         guard !isNextRowSelected else { return }
         NSColor.separatorColor.setFill()
         // From the text to the time's edge, as in Messages.
-        NSRect(x: 64, y: bounds.maxY - 0.5, width: bounds.width - 64 - 18, height: 0.5).fill()
+        NSRect(x: 72, y: bounds.maxY - 0.5, width: bounds.width - 72 - 18, height: 0.5).fill()
     }
 }
 
@@ -400,11 +400,11 @@ final class ChatCell: NSTableCellView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        // Capsule 8 pt from the sidebar, 40 pt photo 8 pt inside it, text
-        // 8 pt after it, time 10 pt from the right.
+        // Capsule 8 pt from the sidebar, 46 pt photo 8 pt inside it, text
+        // 10 pt after it, time 10 pt from the right.
         let left: CGFloat = 16, right: CGFloat = 18
-        avatar.frame = NSRect(x: left, y: (h - 40) / 2, width: 40, height: 40)
-        let textX = left + 40 + 8
+        avatar.frame = NSRect(x: left, y: (h - 46) / 2, width: 46, height: 46)
+        let textX = left + 46 + 10
         // Name and time on top, two lines of preview under them.
         let topY = h - 13 - 17
         // Measured from the text itself, with room to spare: the name gives
