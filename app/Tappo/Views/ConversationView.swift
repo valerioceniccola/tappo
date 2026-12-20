@@ -872,7 +872,7 @@ enum FirstPages {
         }
         let page = load()
         entries.append((chat, revision, page))
-        if entries.count > 6 { entries.removeFirst() }
+        if entries.count > Prewarm.count + 4 { entries.removeFirst() }
         return page
     }
 
@@ -881,7 +881,7 @@ enum FirstPages {
         guard messages.first.map({ $0.chatId == chat }) ?? true else { return }
         entries.removeAll { $0.chat == chat }
         entries.append((chat, revision, messages))
-        if entries.count > 6 { entries.removeFirst() }
+        if entries.count > Prewarm.count + 4 { entries.removeFirst() }
     }
 }
 
@@ -1138,4 +1138,9 @@ private struct GlassCapsule: ViewModifier {
             content.background(Capsule().fill(.regularMaterial))
         }
     }
+}
+
+/// How many chats at the top of the list are made ready to open in advance.
+enum Prewarm {
+    static let count = 10
 }

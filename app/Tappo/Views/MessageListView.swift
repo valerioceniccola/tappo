@@ -204,6 +204,9 @@ struct MessageListView: NSViewRepresentable {
                 #if DEBUG
                 Bench.mark("reload")
                 #endif
+                // Without its scroller during the switch, the overlay one does
+                // not flash in for a second over the new chat.
+                scroll?.hasVerticalScroller = false
                 table.reloadData()
                 #if DEBUG
                 Bench.mark("reloaded")
@@ -216,6 +219,8 @@ struct MessageListView: NSViewRepresentable {
                 } else {
                     scrollToBottom()
                 }
+                DispatchQueue.main.async { [weak scroll] in scroll?.hasVerticalScroller = true }
+                prewarmSoon(view.model, width: rowWidth(table))
             } else if newRows == oldRows {
                 // Nothing to do.
             } else if newRows.map(\.messageId) == oldRows.map(\.messageId) {
@@ -545,7 +550,18 @@ struct MessageListView: NSViewRepresentable {
 
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             guard row < rows.count, let parent else { return 40 }
-            let width = rowWidth(tableView)
+            return height(of: rows, at: row, width: rowWidth(tableView), isGroup: parent.isGroup) { [self] in
+                sizer.rootView = content(rows[row], parent, width: rowWidth(tableView))
+                let size = sizer.sizeThatFits(in: CGSize(width: rowWidth(tableView), height: .greatestFiniteMagnitude))
+                return max(ceil(size.height), 1)
+            } ?? 40
+        }
+
+        /// A row's height, remembered by content and width. Rows the native
+        /// cells cannot draw are measured by `hosted`; with none, they are
+        /// skipped (nil) and measured when shown.
+        private func height(of rows: [Row], at row: Int, width: CGFloat, isGroup: Bool,
+                            hosted: (() -> CGFloat)?) -> CGFloat? {
             let key: String
             if let line = lineContent(rows[row]) {
                 if case .message = rows[row] {
@@ -556,9 +572,9 @@ struct MessageListView: NSViewRepresentable {
             switch rows[row] {
             case .day, .unread: return 38
             case .album(let ms, let showSender):
-                key = "album|\(ms.map(\.id).joined(separator: ","))|\(ms.last?.status ?? .pending)|\(showSender)|\(parent.isGroup)|\(Int(width))"
+                key = "album|\(ms.map(\.id).joined(separator: ","))|\(ms.last?.status ?? .pending)|\(showSender)|\(isGroup)|\(Int(width))"
             case .message(let m, let showSender):
-                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(m.starred)|\(m.forwarded)|\(m.replyPreview?.count ?? -1)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))|\(endsRun(at: row))"
+                key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(m.starred)|\(m.forwarded)|\(m.replyPreview?.count ?? -1)|\(showSender)|\(isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))|\(Self.endsRun(rows, at: row))"
             }
             if let known = Self.heights[key] { return known }
             #if DEBUG
@@ -566,12 +582,12 @@ struct MessageListView: NSViewRepresentable {
             #endif
             let height: CGFloat
             if case .message(let m, let showSender) = rows[row], NativeBubble.handles(m) {
-                height = NativeBubble.layout(m, showSender: showSender, isGroup: parent.isGroup, width: width).height
-                    + (endsRun(at: row) ? 5 : 0)
+                height = NativeBubble.layout(m, showSender: showSender, isGroup: isGroup, width: width).height
+                    + (Self.endsRun(rows, at: row) ? 5 : 0)
+            } else if let hosted {
+                height = hosted()
             } else {
-                sizer.rootView = content(rows[row], parent, width: width)
-                let size = sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-                height = max(ceil(size.height), 1)
+                return nil
             }
             if Self.heights.count > 4000 { Self.heights.removeAll(keepingCapacity: true) }
             Self.heights[key] = height
@@ -582,7 +598,37 @@ struct MessageListView: NSViewRepresentable {
         static let runPause: Int64 = 180
 
         /// Whether the message at `row` is the last of its sender's run.
-        private func endsRun(at row: Int) -> Bool {
+        private func endsRun(at row: Int) -> Bool { Self.endsRun(rows, at: row) }
+
+        // MARK: Prewarm
+
+        private var prewarmGeneration = 0
+
+        /// Once the switch is drawn and the app is idle, loads the first
+        /// page of the chats at the top of the list and measures their rows,
+        /// one chat per turn of the main loop: opening one of them then costs
+        /// what reopening does. Only pages and heights are kept, no views.
+        private func prewarmSoon(_ model: AppModel, width: CGFloat) {
+            prewarmGeneration += 1
+            let generation = prewarmGeneration
+            let current = chatId
+            let chats = model.chats.prefix(Prewarm.count).filter { $0.id != current }
+            func step(_ index: Int) {
+                guard generation == prewarmGeneration, index < chats.count, let core = model.core else { return }
+                let chat = chats[index]
+                let page = FirstPages.page(chat.id, revision: model.revision(of: chat.id)) {
+                    (try? core.messages(chatId: chat.id, beforeTimestamp: nil, limit: 25)) ?? []
+                }
+                let rows = Self.rows(for: page, unread: Int(chat.unreadCount))
+                for row in rows.indices {
+                    _ = height(of: rows, at: row, width: width, isGroup: chat.isGroup, hosted: nil)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { step(index + 1) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { step(0) }
+        }
+
+        private static func endsRun(_ rows: [Row], at row: Int) -> Bool {
             guard row + 1 < rows.count else { return true }
             switch rows[row + 1] {
             case .message(_, let showSender), .album(_, let showSender): return showSender
