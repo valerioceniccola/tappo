@@ -1,13 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// The chat's details, as WhatsApp and ZapFast show them beside the
-/// conversation: photo, name, number or members, shared media and
-/// documents, important messages, notifications. Everything here only
-/// reads, except silencing, which the chat menu already does.
+/// The chat's details as Telegram for Mac shows them: in place of the
+/// conversation, a page of its own with the photo, the name, round
+/// buttons and grouped rows as in macOS Settings. Back (or Esc) returns.
+/// Everything here only reads, except silencing, which the chat menu
+/// already does.
 struct ChatInfoView: View {
     let chat: ChatSummary
-    let onClose: () -> Void
+    let onSearch: () -> Void
+    @Binding var confirm: PendingChatAction?
     @Environment(AppModel.self) private var model
 
     @State private var group: GroupInfo?
@@ -15,174 +17,227 @@ struct ChatInfoView: View {
     @State private var media: [ChatMessage] = []
     @State private var documents: [ChatMessage] = []
     @State private var starred = 0
+    @State private var copied = false
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
+            VStack(spacing: 22) {
                 header
-                if let description = group?.description, !description.isEmpty {
-                    section("Descrizione") {
-                        Text(description)
-                            .font(.callout)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                if !media.isEmpty { mediaSection }
-                if !documents.isEmpty { documentsSection }
-                section(nil) {
-                    VStack(spacing: 0) {
-                        row("star", "Messaggi importanti", value: starred > 0 ? "\(starred)" : "Nessuno") {
-                            model.showingStarred = true
+                buttons
+                if let number = Self.number(chat.id) {
+                    card {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("cellulare").font(.caption).foregroundStyle(.secondary)
+                                Text(number).textSelection(.enabled)
+                            }
+                            Spacer()
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(number, forType: .string)
+                                copied = true
+                            } label: {
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                    .frame(width: 28, height: 28)
+                                    .background(Circle().fill(.quaternary))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Copia il numero")
                         }
-                        Divider().padding(.leading, 30)
-                        muteRow
+                        .padding(.vertical, 8)
                     }
                 }
+                if let description = group?.description, !description.isEmpty {
+                    card {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("descrizione").font(.caption).foregroundStyle(.secondary)
+                            Text(description)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.vertical, 8)
+                    }
+                }
+                card {
+                    row("star", "Messaggi importanti", value: starred > 0 ? "\(starred)" : "Nessuno") {
+                        model.showingStarred = true
+                    }
+                    if !documents.isEmpty {
+                        Divider().padding(.leading, 30)
+                        row("doc", "Documenti", value: "\(documents.count)\(documents.count >= 20 ? "+" : "")") {
+                            showingDocuments.toggle()
+                        }
+                    }
+                }
+                if showingDocuments { documentsSection }
                 if chat.isGroup { membersSection }
+                if !media.isEmpty { mediaSection }
             }
-            .padding(16)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
         }
-        // In the panel, not the toolbar: a toolbar item here showed up in
-        // the window's toolbar even with the panel closed.
-        .overlay(alignment: .topTrailing) {
-            Button(action: onClose) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
-            .help("Chiudi i dettagli (Esc)")
-            .padding(12)
-        }
+        // Under the toolbar too: the conversation must not show above it.
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .task(id: chat.id) { await load() }
     }
+
+    @State private var showingDocuments = false
 
     // MARK: Parts
 
     private var header: some View {
         VStack(spacing: 6) {
             ChatAvatar(chat: chat, model: model)
-                .frame(width: 96, height: 96)
+                .frame(width: 110, height: 110)
+                .padding(.bottom, 6)
             Text(chat.title)
-                .font(.title2.weight(.semibold))
+                .font(.title.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .textSelection(.enabled)
-            if let number = Self.number(chat.id) {
-                Text(number).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            if chat.isGroup {
-                if let group {
-                    Text("Gruppo · \(group.members.count) partecipanti").foregroundStyle(.secondary)
-                } else {
-                    Text("Gruppo").foregroundStyle(.secondary)
+            Group {
+                if chat.isGroup {
+                    if let group {
+                        Text("\(group.members.count) partecipanti")
+                    } else {
+                        Text("Gruppo")
+                    }
+                } else if let number = Self.number(chat.id) {
+                    Text(number)
                 }
             }
+            .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
     }
 
+    /// Round buttons with a label under each, as Telegram's.
+    private var buttons: some View {
+        HStack(spacing: 22) {
+            Menu {
+                if chat.muted {
+                    Button("Riattiva notifiche") { model.chatAction(chat.id, .unmute) }
+                } else {
+                    Button("Per 8 ore") { mute(hours: 8) }
+                    Button("Per 1 settimana") { mute(hours: 24 * 7) }
+                    Button("Sempre") { model.chatAction(chat.id, .mute(until: -1)) }
+                }
+            } label: {
+                roundLabel(chat.muted ? "bell.slash.fill" : "bell.fill", chat.muted ? "Riattiva" : "Silenzia")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+
+            Button(action: onSearch) { roundLabel("magnifyingglass", "Cerca") }
+                .buttonStyle(.plain)
+
+            Menu {
+                Button("Messaggi importanti") { model.showingStarred = true }
+                Divider()
+                ChatMenu(chat: chat, confirm: $confirm)
+            } label: {
+                roundLabel("ellipsis", "Altro")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+    }
+
+    private func roundLabel(_ icon: String, _ title: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Palette.accent)
+                .frame(width: 46, height: 46)
+                .background(Circle().fill(.quaternary.opacity(0.7)))
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(width: 64)
+        .contentShape(Rectangle())
+    }
+
     private var mediaSection: some View {
-        section("Foto e video") {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
-                ForEach(media.prefix(12), id: \.id) { message in
+        titled("Foto e video") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 3) {
+                ForEach(media.prefix(24), id: \.id) { message in
                     Button { model.openViewer(message, among: media.reversed()) } label: {
                         Thumbnail(message: message)
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.vertical, 10)
         }
     }
 
     private var documentsSection: some View {
-        section("Documenti") {
-            VStack(spacing: 0) {
-                ForEach(documents.prefix(6), id: \.id) { message in
-                    row("doc", message.media?.fileName ?? message.text ?? "Documento",
-                        value: message.timestamp.formattedDay) {
-                        model.open(chat.id, at: message.id)
-                    }
-                    if message.id != documents.prefix(6).last?.id { Divider().padding(.leading, 30) }
+        titled("Documenti") {
+            ForEach(documents, id: \.id) { message in
+                row("doc", message.media?.fileName ?? message.text ?? "Documento",
+                    value: message.timestamp.formattedDay) {
+                    model.open(chat.id, at: message.id)
                 }
+                if message.id != documents.last?.id { Divider().padding(.leading, 30) }
             }
         }
-    }
-
-    private var muteRow: some View {
-        Menu {
-            if chat.muted {
-                Button("Riattiva notifiche") { model.chatAction(chat.id, .unmute) }
-            } else {
-                Button("8 ore") { mute(hours: 8) }
-                Button("1 settimana") { mute(hours: 24 * 7) }
-                Button("Sempre") { model.chatAction(chat.id, .mute(until: -1)) }
-            }
-        } label: {
-            HStack {
-                Image(systemName: chat.muted ? "bell.slash" : "bell").frame(width: 22)
-                Text(chat.muted ? "Notifiche silenziate" : "Silenzia notifiche")
-                Spacer()
-            }
-            .contentShape(Rectangle())
-            .padding(.vertical, 8)
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
     }
 
     private var membersSection: some View {
-        section(group.map { "\($0.members.count) partecipanti" } ?? "Partecipanti") {
+        titled(group.map { "\($0.members.count) partecipanti" } ?? "Partecipanti") {
             if let group {
-                LazyVStack(spacing: 0) {
-                    ForEach(group.members, id: \.id) { member in
-                        HStack {
-                            Text(member.name).lineLimit(1)
-                            Spacer()
-                            if member.isAdmin {
-                                Text("Amministratore")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Capsule().fill(.quaternary))
-                            }
+                ForEach(group.members, id: \.id) { member in
+                    HStack {
+                        Text(member.isMe ? "Tu" : member.name).lineLimit(1)
+                        Spacer()
+                        if member.isAdmin {
+                            Text("amministratore").font(.caption).foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 6)
-                        if member.id != group.members.last?.id { Divider() }
                     }
+                    .padding(.vertical, 9)
+                    if member.id != group.members.last?.id { Divider() }
                 }
             } else if groupFailed {
                 Text("Serve la connessione a WhatsApp per vedere i partecipanti.")
                     .font(.callout).foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
             } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 10)
             }
         }
     }
 
-    private func section<Content: View>(_ title: String?, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let title {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            content()
+    /// A rounded group of rows, as in macOS Settings.
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.45)))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.06)))
+    }
+
+    private func titled<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.leading, 14)
+            card(content)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(.quaternary.opacity(0.5)))
     }
 
     private func row(_ icon: String, _ title: String, value: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Image(systemName: icon).frame(width: 22)
+                Image(systemName: icon).frame(width: 22).foregroundStyle(.secondary)
                 Text(title).lineLimit(1)
                 Spacer()
                 if let value { Text(value).foregroundStyle(.secondary) }
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

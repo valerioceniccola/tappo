@@ -86,15 +86,13 @@ struct ConversationView: View {
         // WhatsApp for Mac's header: profile on the left, the pinned
         // message in the middle, the buttons on the right, each a glass
         // capsule of the toolbar; the messages run on under it.
-        // A panel over the right of the chat, not an inspector column: the
-        // inspector took its room from the window and folded the sidebar.
-        .overlay(alignment: .trailing) {
+        // The details take the conversation's place and slide in from the
+        // right, as a navigation push does (Telegram for Mac).
+        .overlay {
             if showingInfo, let chat {
-                ChatInfoView(chat: chat, onClose: { showingInfo = false })
-                    .frame(width: 320)
-                    .frame(maxHeight: .infinity)
-                    .background(.regularMaterial)
-                    .overlay(alignment: .leading) { Divider() }
+                ChatInfoView(chat: chat,
+                             onSearch: { showingInfo = false; searching = true },
+                             confirm: $confirm)
                     .transition(.move(edge: .trailing))
             }
         }
@@ -108,7 +106,15 @@ struct ConversationView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if let chat {
+                if showingInfo {
+                    // Back to the conversation, round like Telegram's.
+                    Button { showingInfo = false } label: {
+                        Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold))
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .help("Torna alla chat (Esc)")
+                    .accessibilityLabel("Indietro")
+                } else if let chat {
                     Button { showingInfo.toggle() } label: {
                         ProfileLabel(chat: chat, subtitle: subtitle(chat), model: model)
                     }
@@ -117,7 +123,7 @@ struct ConversationView: View {
                     .accessibilityLabel("Dettagli di \(chat.title)")
                 }
             }
-            if !pinned.isEmpty {
+            if !pinned.isEmpty && !showingInfo {
                 ToolbarItem(placement: .principal) {
                     PinnedBar(pinned: pinned, index: pinIndex % pinned.count,
                               onSelect: { message in
@@ -132,6 +138,7 @@ struct ConversationView: View {
             if #available(macOS 26.0, *) {
                 ToolbarSpacer(.flexible)
             }
+            if !showingInfo {
             ToolbarItem {
                 Button { searching.toggle(); if !searching { query = ""; hits = [] } } label: {
                     Image(systemName: "magnifyingglass")
@@ -150,6 +157,7 @@ struct ConversationView: View {
                     .help("Altre azioni sulla chat")
                     .accessibilityLabel("Altre azioni sulla chat")
                 }
+            }
             }
         }
         .confirmationDialog(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { pending in
