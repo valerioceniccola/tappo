@@ -16,7 +16,7 @@ struct MessageBubble: View {
     @State private var hovering = false
     @State private var pickerShown = false
     @State private var fullPicker = false
-    @State private var whoReacted = false
+    @State private var reactionsAnchor = PopoverAnchor.Box()
 
     static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
@@ -28,10 +28,9 @@ struct MessageBubble: View {
                 if !message.reactions.isEmpty {
                     ReactionsCapsule(reactions: message.reactions, mine: message.myReaction)
                         .padding(.horizontal, 10)
-                        .onTapGesture { whoReacted = true }
-                        .popover(isPresented: $whoReacted, arrowEdge: .bottom) {
-                            ReactionsDetail(message: message)
-                        }
+                        .background(PopoverAnchor(box: reactionsAnchor))
+                        .contentShape(Capsule())
+                        .onTapGesture { showWhoReacted() }
                 }
             }
             if !message.fromMe { hoverActions }
@@ -52,6 +51,9 @@ struct MessageBubble: View {
                     }
                 }
                 Button("Rispondi", action: onReply)
+                if !message.reactions.isEmpty {
+                    Button("Chi ha reagito") { showWhoReacted() }
+                }
                 Button("Inoltra…") { model.forwarding = message }
                 Button(message.starred ? "Rimuovi da importanti" : "Segna come importante") {
                     model.star(message, !message.starred)
@@ -520,4 +522,29 @@ private struct ReactionsCapsule: View {
 struct JumpAction: Equatable {
     let run: (String) -> Void
     static func == (a: JumpAction, b: JumpAction) -> Bool { true }
+}
+
+extension MessageBubble {
+    /// An AppKit popover, so a row redrawn by the table does not close it.
+    func showWhoReacted() {
+        guard let view = reactionsAnchor.view, view.window != nil else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: ReactionsDetail(message: message).environment(model))
+        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+    }
+}
+
+/// The NSView behind a SwiftUI view, to show AppKit popovers from it.
+struct PopoverAnchor: NSViewRepresentable {
+    final class Box {
+        weak var view: NSView?
+    }
+    let box: Box
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        box.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { box.view = view }
 }

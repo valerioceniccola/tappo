@@ -443,6 +443,9 @@ final class NativeTextCell: NSTableCellView {
         reactItem.submenu = react
         menu.addItem(reactItem)
         menu.addItem(BlockMenuItem("Rispondi", c.onReply))
+        if !m.reactions.isEmpty {
+            menu.addItem(BlockMenuItem("Chi ha reagito") { [weak self] in self?.showWhoReacted() })
+        }
         menu.addItem(BlockMenuItem("Inoltra…") { model.forwarding = m })
         menu.addItem(BlockMenuItem(m.starred ? "Rimuovi da importanti" : "Segna come importante") { model.star(m, !m.starred) })
         if c.pinned {
