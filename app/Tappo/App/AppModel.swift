@@ -21,8 +21,15 @@ final class AppModel {
     var qrCode: String?
     var chats: [ChatSummary] = []
     var selectedChatId: String? {
-        didSet { if let id = selectedChatId { markRead(id) } }
+        didSet {
+            guard let id = selectedChatId else { return }
+            // Remembered before marking read: the "N messaggi non letti" line.
+            openedUnread = (id, Int(chats.first { $0.id == id }?.unreadCount ?? 0))
+            markRead(id)
+        }
     }
+    /// Unread messages of the chat just opened, when it was opened.
+    private(set) var openedUnread: (chatId: String, count: Int) = ("", 0)
     var searchText = "" {
         didSet { reloadChats() }
     }

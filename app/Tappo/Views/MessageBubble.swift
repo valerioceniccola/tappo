@@ -12,6 +12,7 @@ struct MessageBubble: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.pinnedIds) private var pinnedIds
+    @Environment(\.jumpToMessage) private var jumpToMessage
     @State private var hovering = false
     @State private var pickerShown = false
     @State private var fullPicker = false
@@ -198,6 +199,9 @@ struct MessageBubble: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.15)))
+                .contentShape(Rectangle())
+                .onTapGesture { if let id = message.replyToId { jumpToMessage(id) } }
+                .help("Vai al messaggio")
             }
             if let link = message.linkPreview, !message.deleted {
                 LinkPreviewCard(preview: link)
@@ -432,6 +436,8 @@ extension EnvironmentValues {
     @Entry var bubbleMaxWidth: CGFloat? = nil
     /// Messages pinned in the open chat (for the context menu).
     @Entry var pinnedIds: Set<String> = []
+    /// Brings a message of the open chat into view (a quote was clicked).
+    @Entry var jumpToMessage: (String) -> Void = { _ in }
 }
 
 /// Selectable text costs a text layout manager per message, a good part of

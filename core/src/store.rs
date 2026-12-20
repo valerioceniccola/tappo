@@ -659,6 +659,32 @@ impl Store {
             .optional()
     }
 
+    /// Messages whose text contains `query` (any case), oldest first.
+    pub fn search_in_chat(&self, chat_id: &str, query: &str) -> rusqlite::Result<Vec<String>> {
+        let pattern = format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id FROM (SELECT id, ts FROM messages
+                             WHERE chat_id = ?1 AND deleted = 0 AND text LIKE ?2 ESCAPE '\\'
+                             ORDER BY ts DESC LIMIT 500)
+             ORDER BY ts",
+        )?;
+        let rows = stmt.query_map(params![chat_id, pattern], |r| r.get(0))?;
+        rows.collect()
+    }
+
+    /// How many messages the chat has from `id` (included) to the newest:
+    /// the page size that brings that message into view.
+    pub fn count_from(&self, chat_id: &str, id: &str) -> rusqlite::Result<Option<u32>> {
+        self.conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM messages WHERE chat_id = ?1 AND ts >= m.ts)
+                 FROM messages m WHERE m.chat_id = ?1 AND m.id = ?2",
+                params![chat_id, id],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
     /// One page of a chat, oldest first, ending just before `before_ts`.
     pub fn messages(&self, chat_id: &str, before_ts: Option<i64>, limit: u32) -> rusqlite::Result<Vec<ChatMessage>> {
         let sql = format!(
@@ -929,6 +955,26 @@ mod tests {
         s.delete_message("1@s.whatsapp.net", "ABC").unwrap();
         let m = &s.messages("1@s.whatsapp.net", None, 10).unwrap()[0];
         assert!(m.deleted && m.text.is_none() && m.reactions.is_empty());
+    }
+
+    #[test]
+    fn search_and_count() {
+        let s = Store::open_in_memory().unwrap();
+        for (i, t) in ["Ciao Marco", "100% vero", "ciao a tutti", "altro"].iter().enumerate() {
+            s.insert_message(&NewMessage {
+                chat_id: "1@s.whatsapp.net".into(),
+                id: format!("M{i}"),
+                sender_id: "1@s.whatsapp.net".into(),
+                timestamp: i as i64,
+                text: Some(t.to_string()),
+                ..Default::default()
+            }, false).unwrap();
+        }
+        assert_eq!(s.search_in_chat("1@s.whatsapp.net", "CIAO").unwrap(), vec!["M0", "M2"]);
+        assert_eq!(s.search_in_chat("1@s.whatsapp.net", "100%").unwrap(), vec!["M1"]);
+        assert_eq!(s.search_in_chat("1@s.whatsapp.net", "%").unwrap(), vec!["M1"]);
+        assert_eq!(s.count_from("1@s.whatsapp.net", "M1").unwrap(), Some(3));
+        assert_eq!(s.count_from("1@s.whatsapp.net", "X").unwrap(), None);
     }
 
     #[test]

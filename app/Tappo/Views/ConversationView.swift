@@ -28,6 +28,12 @@ struct ConversationView: View {
     @State private var members: String?
     @State private var attachments: [URL] = []
     @State private var pasteMonitor: Any?
+    /// More than the usual window of messages, after jumping far back.
+    @State private var jumpLimit = 0
+    @State private var searching = false
+    @State private var query = ""
+    @State private var hits: [String] = []
+    @State private var hitIndex = 0
 
     /// The view lives on from chat to chat (so does its message table): a
     /// new chat replaces the state instead of rebuilding everything.
@@ -53,6 +59,16 @@ struct ConversationView: View {
         .navigationSubtitle(subtitle(chat))
         .toolbarBackground(Palette.incoming, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
+        .toolbar {
+            ToolbarItem {
+                Button { searching.toggle(); if !searching { query = ""; hits = [] } } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .keyboardShortcut("f", modifiers: .command)
+                .help("Cerca nella chat (⌘F)")
+                .accessibilityLabel("Cerca nella chat")
+            }
+        }
         .onAppear {
             loadExtras()
             if messages.count < 15 { askPhone() }
@@ -71,6 +87,10 @@ struct ConversationView: View {
             pinIndex = 0
             members = nil
             attachments = []
+            jumpLimit = 0
+            searching = false
+            query = ""
+            hits = []
             loadExtras()
             if messages.count < 15 { askPhone() }
             composerFocused = true
@@ -95,6 +115,11 @@ struct ConversationView: View {
     private var stack: some View {
         let chat = model.selectedChat
         return         VStack(spacing: 0) {
+            if searching {
+                SearchBar(query: $query, position: hits.isEmpty ? nil : (hitIndex + 1, hits.count),
+                          onSubmit: runSearch, onOlder: { step(-1) }, onNewer: { step(1) },
+                          onClose: { searching = false; query = ""; hits = [] })
+            }
             if !pinned.isEmpty {
                 PinnedBar(pinned: pinned, index: pinIndex % pinned.count) { message in
                     reveal = (message.messageId, (reveal?.count ?? 0) + 1)
@@ -114,7 +139,9 @@ struct ConversationView: View {
                 onBottomChange: { bottom in atBottom = bottom; if bottom { unseen = 0 } },
                 scrollToBottomRequest: scrollRequest,
                 pinnedIds: Set(pinned.map(\.messageId)),
-                revealRequest: reveal
+                revealRequest: reveal,
+                unreadCount: model.openedUnread.chatId == chatId ? model.openedUnread.count : 0,
+                onJump: { jump(to: $0) }
             )
             }
             .overlay {
@@ -229,6 +256,16 @@ struct ConversationView: View {
         guard pasteMonitor == nil else { return }
         #if DEBUG
         if let path = UserDefaults.standard.string(forKey: "TappoAttach") { add([URL(fileURLWithPath: path)]) }
+        // `-TappoSearch <text>`: searches the open chat and goes three results back.
+        if let text = UserDefaults.standard.string(forKey: "TappoSearch") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                searching = true
+                query = text
+                runSearch()
+                step(-1); step(-1); step(-1)
+                FileHandle.standardError.write("[search] \(hits.count) hits, at \(hitIndex + 1), loaded \(messages.count)\n".data(using: .utf8)!)
+            }
+        }
         #endif
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -304,7 +341,7 @@ struct ConversationView: View {
     }
 
     private func reload() {
-        let count = min(max(25, messages.count), maxLoaded)
+        let count = min(max(25, messages.count), max(maxLoaded, jumpLimit))
         messages = (try? model.core?.messages(chatId: chatId, beforeTimestamp: nil, limit: UInt32(count))) ?? []
         if messages.count < count { hasOlder = false }
     }
@@ -319,6 +356,34 @@ struct ConversationView: View {
             try? core?.requestHistory(chatId: id, count: 50)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { phoneGaveUp = true }
+    }
+
+    /// Brings a message into view, loading what lies between if needed.
+    private func jump(to id: String) {
+        if !messages.contains(where: { $0.id == id }) {
+            guard let needed = try? model.core?.countFrom(chatId: chatId, messageId: id) else {
+                NSSound.beep()  // not on this Mac
+                return
+            }
+            let limit = min(Int(needed) + 15, 5000)
+            jumpLimit = max(jumpLimit, limit)
+            messages = (try? model.core?.messages(chatId: chatId, beforeTimestamp: nil, limit: UInt32(limit))) ?? messages
+            hasOlder = messages.count >= limit
+        }
+        // Next update: the table has the rows by then.
+        DispatchQueue.main.async { reveal = (id, (reveal?.count ?? 0) + 1) }
+    }
+
+    private func runSearch() {
+        hits = (try? model.core?.searchInChat(chatId: chatId, query: query)) ?? []
+        hitIndex = max(0, hits.count - 1)
+        if let last = hits.last { jump(to: last) }
+    }
+
+    private func step(_ delta: Int) {
+        guard !hits.isEmpty else { return }
+        hitIndex = (hitIndex + delta + hits.count) % hits.count
+        jump(to: hits[hitIndex])
     }
 
     private func loadOlder() {
@@ -694,5 +759,47 @@ private struct RecordingBar: View {
     static func time(_ t: TimeInterval) -> String {
         let s = Int(t)
         return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// Search within the chat: Invio cerca, ↑/↓ vanno ai risultati più vecchi o
+/// più recenti, Esc chiude.
+private struct SearchBar: View {
+    @Binding var query: String
+    let position: (Int, Int)?
+    let onSubmit: () -> Void
+    let onOlder: () -> Void
+    let onNewer: () -> Void
+    let onClose: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Cerca nella chat", text: $query)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .onSubmit(onSubmit)
+                .onKeyPress(.upArrow) { onOlder(); return .handled }
+                .onKeyPress(.downArrow) { onNewer(); return .handled }
+                .onExitCommand(perform: onClose)
+            if let (index, total) = position {
+                Text("\(index) di \(total)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            } else if !query.isEmpty {
+                Text("Invio per cercare").font(.caption).foregroundStyle(.tertiary)
+            }
+            Button(action: onOlder) { Image(systemName: "chevron.up") }
+                .buttonStyle(.borderless).disabled(position == nil)
+                .accessibilityLabel("Risultato precedente")
+            Button(action: onNewer) { Image(systemName: "chevron.down") }
+                .buttonStyle(.borderless).disabled(position == nil)
+                .accessibilityLabel("Risultato successivo")
+            Button("Fine", action: onClose).buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Palette.incoming)
+        .overlay(alignment: .bottom) { Divider() }
+        .onAppear { focused = true }
     }
 }

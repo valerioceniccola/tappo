@@ -23,6 +23,10 @@ struct MessageListView: NSViewRepresentable {
     /// A message to bring to the middle of the view, with a counter so the
     /// same one can be asked for again.
     var revealRequest: (id: String, count: Int)?
+    /// Unread messages when the chat was opened: a "N messaggi non letti"
+    /// line goes above them, and the chat opens there.
+    var unreadCount = 0
+    var onJump: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -71,6 +75,7 @@ struct MessageListView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         enum Row: Equatable {
             case day(String)
+            case unread(Int)
             case message(ChatMessage, showSender: Bool)
 
             var messageId: String? {
@@ -89,6 +94,7 @@ struct MessageListView: NSViewRepresentable {
         private var askedForOlder = false
         private var pinnedIds: Set<String> = []
         private var revealCount = 0
+        private var unread = 0
 
         func update(_ view: MessageListView) {
             parent = view
@@ -96,7 +102,8 @@ struct MessageListView: NSViewRepresentable {
             // Just after switching chat, for one update, the messages are
             // still the previous chat's: wait for the new ones.
             if let first = view.messages.first, first.chatId != view.chatId { return }
-            let newRows = Self.rows(for: view.messages)
+            if view.chatId != chatId { unread = view.unreadCount }
+            let newRows = Self.rows(for: view.messages, unread: unread)
             let oldRows = rows
 
             if view.chatId != chatId {
@@ -104,7 +111,13 @@ struct MessageListView: NSViewRepresentable {
                 rows = newRows
                 askedForOlder = false
                 table.reloadData()
-                scrollToBottom()
+                if let line = rows.firstIndex(where: { if case .unread = $0 { return true } else { return false } }),
+                   line > 2 {
+                    // Open at the first unread message, as WhatsApp does.
+                    scrollToRow(line)
+                } else {
+                    scrollToBottom()
+                }
             } else if newRows == oldRows {
                 // Nothing to do.
             } else if newRows.map(\.messageId) == oldRows.map(\.messageId) {
@@ -159,11 +172,24 @@ struct MessageListView: NSViewRepresentable {
         }
 
         /// Day separators between messages, and whether to name the sender.
-        static func rows(for messages: [ChatMessage]) -> [Row] {
+        static func rows(for messages: [ChatMessage], unread: Int = 0) -> [Row] {
             var rows: [Row] = []
             rows.reserveCapacity(messages.count + 8)
+            // The first unread: the unread-th incoming message from the end.
+            var firstUnread: String?
+            if unread > 0 {
+                var seen = 0
+                for message in messages.reversed() where !message.fromMe {
+                    seen += 1
+                    if seen == unread { firstUnread = message.id; break }
+                }
+                if seen < unread { firstUnread = messages.first?.id }
+            }
             var previous: ChatMessage?
             for message in messages {
+                if message.id == firstUnread {
+                    rows.append(.unread(unread))
+                }
                 let newDay = previous.map { !Self.sameDay($0.timestamp, message.timestamp) } ?? true
                 if newDay { rows.append(.day(Formatters.dayHeader(message.timestamp))) }
                 let showSender = newDay || previous?.senderId != message.senderId
@@ -176,6 +202,16 @@ struct MessageListView: NSViewRepresentable {
         private static func sameDay(_ a: Int64, _ b: Int64) -> Bool {
             Calendar.current.isDate(Date(timeIntervalSince1970: TimeInterval(a)),
                                     inSameDayAs: Date(timeIntervalSince1970: TimeInterval(b)))
+        }
+
+        private func scrollToRow(_ row: Int) {
+            guard let table, let scroll else { return }
+            table.layoutSubtreeIfNeeded()
+            let clip = scroll.contentView
+            let y = min(table.rect(ofRow: row).minY - 8, table.frame.height - clip.bounds.height + scroll.contentInsets.bottom)
+            clip.scroll(to: NSPoint(x: 0, y: max(y, -scroll.contentInsets.top)))
+            scroll.reflectScrolledClipView(clip)
+            setBottom(clip.bounds.maxY >= table.frame.height - 24)
         }
 
         private func scrollToBottom() {
@@ -251,6 +287,16 @@ struct MessageListView: NSViewRepresentable {
             switch row {
             case .day(let text):
                 return AnyView(DayHeader(text: text).frame(maxWidth: .infinity))
+            case .unread(let count):
+                return AnyView(
+                    Text(count == 1 ? "1 messaggio non letto" : "\(count) messaggi non letti")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Palette.accent)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity)
+                        .background(Palette.incoming.opacity(0.8))
+                        .padding(.vertical, 6)
+                )
             case .message(let message, let showSender):
                 let onReply = parent.onReply
                 return AnyView(
@@ -258,6 +304,7 @@ struct MessageListView: NSViewRepresentable {
                                   onReply: { onReply(message) })
                         .id(message.id)
                         .environment(\.pinnedIds, pinnedIds)
+                        .environment(\.jumpToMessage, parent.onJump)
                         .environment(\.bubbleMaxWidth, max((width - 32) * 0.7, 120))
                         .padding(.horizontal, 16)
                         .frame(width: width)
@@ -278,7 +325,7 @@ struct MessageListView: NSViewRepresentable {
             let width = rowWidth(tableView)
             let key: String
             switch rows[row] {
-            case .day: return 38
+            case .day, .unread: return 38
             case .message(let m, let showSender):
                 key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))"
             }

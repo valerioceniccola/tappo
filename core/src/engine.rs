@@ -424,6 +424,20 @@ impl TappoCore {
         Ok(())
     }
 
+    /// Ids of the chat's messages containing `query`, oldest first.
+    pub fn search_in_chat(&self, chat_id: String, query: String) -> Result<Vec<String>, CoreError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self.inner.store.lock().unwrap().search_in_chat(&chat_id, query)?)
+    }
+
+    /// How many messages to load so that `message_id` is among them.
+    pub fn count_from(&self, chat_id: String, message_id: String) -> Result<Option<u32>, CoreError> {
+        Ok(self.inner.store.lock().unwrap().count_from(&chat_id, &message_id)?)
+    }
+
     /// Online while Tappo is in front, as WhatsApp on the computer does;
     /// offline otherwise, so the phone keeps getting notifications.
     pub fn set_online(&self, online: bool) {
