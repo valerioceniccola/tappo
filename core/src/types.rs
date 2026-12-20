@@ -42,6 +42,42 @@ pub struct ChatMessage {
     pub reply_sender_name: Option<String>,
     /// The reaction we put on this message, if any.
     pub my_reaction: Option<String>,
+    /// Photos, videos, audio, documents, stickers.
+    pub media: Option<MediaInfo>,
+    /// The preview card WhatsApp attaches to a message with a link.
+    pub link_preview: Option<LinkPreview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
+pub struct MediaInfo {
+    /// Small JPEG (PNG for stickers) carried in the message itself: shown
+    /// before, or instead of, downloading the file.
+    pub thumbnail: Option<Vec<u8>>,
+    pub width: u32,
+    pub height: u32,
+    pub duration_secs: u32,
+    pub mimetype: Option<String>,
+    pub file_name: Option<String>,
+    pub file_size: u64,
+    /// A video WhatsApp plays as a looping, silent GIF.
+    pub is_gif: bool,
+    pub is_animated_sticker: bool,
+    /// The downloaded file, while it is in the media cache.
+    pub cached_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, uniffi::Record)]
+pub struct LinkPreview {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub thumbnail: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MediaCacheStats {
+    pub bytes: u64,
+    pub files: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
@@ -121,6 +157,9 @@ pub enum CoreError {
     NotConnected,
     #[error("invalid chat id: {0}")]
     InvalidChat(String),
+    /// WhatsApp no longer has the file (or it could not be fetched).
+    #[error("media unavailable: {0}")]
+    MediaUnavailable(String),
 }
 
 impl From<rusqlite::Error> for CoreError {

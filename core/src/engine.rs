@@ -10,6 +10,7 @@ use whatsapp_rust::types::events::*;
 use whatsapp_rust::waproto::prelude::protobuf_codec;
 
 use crate::convert::{self, Parsed};
+use crate::media::{self, MediaCache};
 use crate::store::{ChatMeta, NewMessage, Store};
 use crate::types::*;
 
@@ -28,6 +29,7 @@ struct Inner {
     listener: Arc<dyn CoreListener>,
     client: Mutex<Option<Arc<Client>>>,
     bot: Mutex<Option<BotHandle>>,
+    media: MediaCache,
 }
 
 fn now() -> i64 {
@@ -52,9 +54,11 @@ impl TappoCore {
             .enable_all()
             .build()
             .map_err(|e| CoreError::Storage(e.to_string()))?;
+        let media = MediaCache::new(data_dir.join("media"));
         Ok(Arc::new(Self {
             rt,
             inner: Arc::new(Inner {
+                media,
                 data_dir,
                 store: Mutex::new(store),
                 listener,
@@ -122,7 +126,71 @@ impl TappoCore {
     /// One page of messages, oldest first. Pass the timestamp of the oldest
     /// message on screen as `before_timestamp` to load the previous page.
     pub fn messages(&self, chat_id: String, before_timestamp: Option<i64>, limit: u32) -> Result<Vec<ChatMessage>, CoreError> {
-        Ok(self.inner.store.lock().unwrap().messages(&chat_id, before_timestamp, limit)?)
+        let mut page = self.inner.store.lock().unwrap().messages(&chat_id, before_timestamp, limit)?;
+        for m in &mut page {
+            if let Some(info) = &mut m.media {
+                let ext = media::extension(info.mimetype.as_deref(), info.file_name.as_deref());
+                let path = self.inner.media.path_for(&chat_id, &m.id, &ext);
+                info.cached_path = self.inner.media.lookup(&path).map(|p| p.to_string_lossy().into_owned());
+            }
+        }
+        Ok(page)
+    }
+
+    /// Downloads the media of a message into the cache (or finds it there)
+    /// and returns the file path. Blocks: call it off the main thread.
+    pub fn download_media(&self, chat_id: String, message_id: String) -> Result<String, CoreError> {
+        let raw = self.inner.store.lock().unwrap().raw_message(&chat_id, &message_id)?;
+        let (raw, _) = raw.ok_or_else(|| CoreError::MediaUnavailable("message not stored".into()))?;
+        let proto = protobuf_codec::message_decode(&raw).map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+        let m = proto.get_base_message();
+        let (info, _) = convert::details(m);
+        let info = info.ok_or_else(|| CoreError::MediaUnavailable("no media".into()))?;
+        let ext = media::extension(info.mimetype.as_deref(), info.file_name.as_deref());
+        let path = self.inner.media.path_for(&chat_id, &message_id, &ext);
+        if let Some(found) = self.inner.media.lookup(&path) {
+            return Ok(found.to_string_lossy().into_owned());
+        }
+        let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
+        use whatsapp_rust::download::{DownloadLimits, Downloadable};
+        let target: &dyn Downloadable = if let Some(i) = m.image_message.as_option() {
+            i
+        } else if let Some(v) = m.video_message.as_option().or(m.ptv_message.as_option()) {
+            v
+        } else if let Some(a) = m.audio_message.as_option() {
+            a
+        } else if let Some(d) = convert::document(m) {
+            d
+        } else if let Some(s) = m.sticker_message.as_option() {
+            s
+        } else {
+            return Err(CoreError::MediaUnavailable("no media".into()));
+        };
+        let bytes = self
+            .rt
+            .block_on(client.download(target, DownloadLimits::default()))
+            .map_err(|e| CoreError::MediaUnavailable(e.to_string()))?;
+        self.inner.media.store(&path, &bytes).map_err(|e| CoreError::Storage(e.to_string()))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// How much room downloaded media may take and how long it stays.
+    pub fn set_media_cache_policy(&self, max_bytes: u64, max_age_secs: u64) {
+        self.inner.media.set_policy(max_bytes, max_age_secs);
+        self.inner.media.evict();
+    }
+
+    pub fn evict_media_cache(&self) {
+        self.inner.media.evict();
+    }
+
+    pub fn media_cache_stats(&self) -> MediaCacheStats {
+        let (bytes, files) = self.inner.media.stats();
+        MediaCacheStats { bytes, files }
+    }
+
+    pub fn clear_media_cache(&self) {
+        self.inner.media.clear();
     }
 
     /// Sends a text message. It shows up at once as pending and turns into
@@ -671,6 +739,8 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
         reply_sender_id: None,
         reply_sender_name: None,
         my_reaction: None,
+        media: None,
+        link_preview: None,
     }
 }
 

@@ -39,6 +39,27 @@ fn person_name_sql(jid_expr: &str, value: &str) -> String {
     )
 }
 
+/// A message row with its encoded protobuf, decoded into media details.
+struct RowMessage {
+    msg: ChatMessage,
+    raw: Option<Vec<u8>>,
+}
+
+impl RowMessage {
+    fn finish(self) -> ChatMessage {
+        let mut msg = self.msg;
+        if let Some(raw) = self.raw
+            && !msg.deleted
+            && let Ok(proto) = whatsapp_rust::waproto::prelude::protobuf_codec::message_decode(&raw)
+        {
+            let (media, link) = crate::convert::details(&proto);
+            msg.media = media;
+            msg.link_preview = link;
+        }
+        msg
+    }
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -499,7 +520,8 @@ impl Store {
                     COALESCE({}, NULLIF(q.sender_name, '')),
                     (SELECT r.emoji FROM reactions r
                       WHERE r.chat_id = m.chat_id AND r.message_id = m.id
-                        AND r.sender_id = (SELECT value FROM meta WHERE key = 'own_jid'))
+                        AND r.sender_id = (SELECT value FROM meta WHERE key = 'own_jid')),
+                    CASE WHEN m.kind <> 0 OR m.text LIKE '%http%' OR m.text LIKE '%www.%' THEN m.raw END
              FROM messages m
              LEFT JOIN messages q ON q.chat_id = m.chat_id AND q.id = m.reply_to_id
              WHERE m.chat_id = ?1 AND m.ts < ?2
@@ -511,7 +533,7 @@ impl Store {
         let rows = stmt.query_map(
             params![chat_id, before_ts.unwrap_or(i64::MAX), limit],
             |r| {
-                Ok(ChatMessage {
+                Ok(RowMessage { raw: r.get::<_, Option<Vec<u8>>>(17)?, msg: ChatMessage {
                     id: r.get(0)?,
                     chat_id: chat_id.to_string(),
                     sender_id: r.get(1)?,
@@ -530,12 +552,14 @@ impl Store {
                     reply_sender_id: r.get(14)?,
                     reply_sender_name: r.get(15)?,
                     my_reaction: r.get(16)?,
-                })
+                    media: None,
+                    link_preview: None,
+                }})
             },
         )?;
-        let mut page: Vec<ChatMessage> = rows.collect::<rusqlite::Result<_>>()?;
+        let rows: Vec<RowMessage> = rows.collect::<rusqlite::Result<_>>()?;
         drop(stmt);
-        page.reverse();
+        let mut page: Vec<ChatMessage> = rows.into_iter().rev().map(RowMessage::finish).collect();
         for m in &mut page {
             m.text = m.text.take().map(|t| self.resolve_mentions(&t));
             m.reply_preview = m.reply_preview.take().map(|t| self.resolve_mentions(&t));

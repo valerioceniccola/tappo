@@ -55,29 +55,62 @@ private struct NotificationSettings: View {
 
 private struct StorageSettings: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(Prefs.mediaCacheMB) private var cacheMB = 250
+    @AppStorage(Prefs.mediaRetentionDays) private var retentionDays = 7
     @State private var memory: UInt64 = 0
     @State private var disk: UInt64 = 0
+    @State private var media: UInt64 = 0
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
         Form {
-            LabeledContent("Memoria in uso", value: format(memory))
-            LabeledContent("Spazio su disco", value: format(disk))
-            Text("I messaggi restano nel database su disco: in memoria c'è solo la chat aperta.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            Section {
+                LabeledContent("Memoria in uso", value: format(memory))
+                LabeledContent("Messaggi su disco", value: format(disk))
+            }
+            Section {
+                Picker("Spazio massimo per i media", selection: $cacheMB) {
+                    ForEach([100, 250, 500, 1024, 2048], id: \.self) { mb in
+                        Text(mb >= 1024 ? "\(mb / 1024) GB" : "\(mb) MB").tag(mb)
+                    }
+                }
+                Picker("Tieni i media scaricati per", selection: $retentionDays) {
+                    Text("1 giorno").tag(1)
+                    Text("3 giorni").tag(3)
+                    Text("1 settimana").tag(7)
+                    Text("1 mese").tag(30)
+                }
+                LabeledContent("Media sul Mac") {
+                    HStack {
+                        Text(format(media))
+                        Button("Svuota cache") {
+                            let core = model.core
+                            DispatchQueue.global(qos: .utility).async {
+                                core?.clearMediaCache()
+                                DispatchQueue.main.async { refresh() }
+                            }
+                        }
+                    }
+                }
+                Text("Foto, video e file si scaricano quando li apri e restano qui solo per il tempo scelto. Se servono di nuovo si riscaricano da WhatsApp. Per tenerne uno, usa Salva nei Download.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
         .onAppear(perform: refresh)
         .onReceive(timer) { _ in refresh() }
+        .onChange(of: cacheMB) { model.applyMediaPolicy() }
+        .onChange(of: retentionDays) { model.applyMediaPolicy() }
     }
 
     private func refresh() {
         memory = memoryFootprint()
         disk = model.core?.storageBytes() ?? 0
+        media = model.core?.mediaCacheStats().bytes ?? 0
     }
 
     private func format(_ bytes: UInt64) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .memory)
+        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 }
 

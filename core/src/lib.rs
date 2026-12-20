@@ -5,6 +5,7 @@ uniffi::setup_scaffolding!();
 
 mod convert;
 mod engine;
+mod media;
 mod store;
 mod types;
 

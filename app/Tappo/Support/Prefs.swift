@@ -7,6 +7,8 @@ enum Prefs {
     static let notificationPreview = "notifications.preview"
     static let notificationSound = "notifications.sound"
     static let textSize = "chat.textSize"
+    static let mediaCacheMB = "media.cacheMB"
+    static let mediaRetentionDays = "media.retentionDays"
 }
 
 enum AppTheme: String, CaseIterable, Identifiable {

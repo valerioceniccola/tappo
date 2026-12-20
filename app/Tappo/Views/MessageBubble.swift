@@ -119,6 +119,9 @@ struct MessageBubble: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.15)))
             }
+            if let link = message.linkPreview, !message.deleted {
+                LinkPreviewCard(preview: link)
+            }
             if inlineMeta {
                 // Time and ticks sit on the last line of the text when they fit:
                 // an invisible copy of them reserves the room at the end.
@@ -190,6 +193,18 @@ struct MessageBubble: View {
         } else if message.kind == .text {
             Text(verbatim: message.text ?? "")
                 .font(.system(size: textSize))
+        } else if let info = message.media {
+            VStack(alignment: .leading, spacing: 4) {
+                switch message.kind {
+                case .image, .video, .sticker:
+                    VisualMediaView(message: message, info: info)
+                default:
+                    FileMediaView(message: message, info: info)
+                }
+                if let caption = message.text, message.kind == .image || message.kind == .video {
+                    Text(verbatim: caption).font(.system(size: textSize))
+                }
+            }
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Label(mediaLabel, systemImage: mediaIcon)

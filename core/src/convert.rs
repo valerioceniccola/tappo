@@ -2,7 +2,7 @@
 
 use whatsapp_rust::prelude::*;
 
-use crate::types::MessageKind;
+use crate::types::{LinkPreview, MediaInfo, MessageKind};
 
 pub const DELETED_PREVIEW: &str = "🚫 Messaggio eliminato";
 
@@ -190,4 +190,83 @@ mod tests {
         assert_eq!(preview_text(MessageKind::Document, Some("fattura.pdf")), "📄 fattura.pdf");
         assert_eq!(preview_text(MessageKind::Text, Some("riga 1\nriga 2")), "riga 1");
     }
+}
+
+fn non_empty(b: &Option<Vec<u8>>) -> Option<Vec<u8>> {
+    b.clone().filter(|b| !b.is_empty())
+}
+
+/// Media details and link preview of a stored message, for display.
+pub fn details(message: &wa::Message) -> (Option<MediaInfo>, Option<LinkPreview>) {
+    let m = message.get_base_message();
+    let media = if let Some(i) = m.image_message.as_option() {
+        Some(MediaInfo {
+            thumbnail: non_empty(&i.jpeg_thumbnail),
+            width: i.width.unwrap_or(0),
+            height: i.height.unwrap_or(0),
+            mimetype: i.mimetype.clone(),
+            file_size: i.file_length.unwrap_or(0),
+            ..Default::default()
+        })
+    } else if let Some(v) = m.video_message.as_option().or(m.ptv_message.as_option()) {
+        Some(MediaInfo {
+            thumbnail: non_empty(&v.jpeg_thumbnail),
+            width: v.width.unwrap_or(0),
+            height: v.height.unwrap_or(0),
+            duration_secs: v.seconds.unwrap_or(0),
+            mimetype: v.mimetype.clone(),
+            file_size: v.file_length.unwrap_or(0),
+            is_gif: v.gif_playback == Some(true),
+            ..Default::default()
+        })
+    } else if let Some(a) = m.audio_message.as_option() {
+        Some(MediaInfo {
+            duration_secs: a.seconds.unwrap_or(0),
+            mimetype: a.mimetype.clone(),
+            file_size: a.file_length.unwrap_or(0),
+            ..Default::default()
+        })
+    } else if let Some(d) = document(m) {
+        Some(MediaInfo {
+            thumbnail: non_empty(&d.jpeg_thumbnail),
+            mimetype: d.mimetype.clone(),
+            file_name: d.file_name.clone(),
+            file_size: d.file_length.unwrap_or(0),
+            ..Default::default()
+        })
+    } else if let Some(s) = m.sticker_message.as_option() {
+        Some(MediaInfo {
+            thumbnail: non_empty(&s.png_thumbnail),
+            width: s.width.unwrap_or(0),
+            height: s.height.unwrap_or(0),
+            mimetype: s.mimetype.clone(),
+            file_size: s.file_length.unwrap_or(0),
+            is_animated_sticker: s.is_animated == Some(true),
+            ..Default::default()
+        })
+    } else {
+        None
+    };
+    let link = m.extended_text_message.as_option().and_then(|e| {
+        let url = e.matched_text.clone().filter(|u| !u.is_empty())?;
+        if e.title.as_deref().unwrap_or_default().is_empty() && e.description.as_deref().unwrap_or_default().is_empty() {
+            return None;
+        }
+        Some(LinkPreview {
+            url,
+            title: e.title.clone().filter(|t| !t.is_empty()),
+            description: e.description.clone().filter(|t| !t.is_empty()),
+            thumbnail: non_empty(&e.jpeg_thumbnail),
+        })
+    });
+    (media, link)
+}
+
+pub fn document(m: &wa::Message) -> Option<&wa::message::DocumentMessage> {
+    m.document_message.as_option().or_else(|| {
+        m.document_with_caption_message
+            .as_option()
+            .and_then(|f| f.message.as_option())
+            .and_then(|inner| inner.document_message.as_option())
+    })
 }

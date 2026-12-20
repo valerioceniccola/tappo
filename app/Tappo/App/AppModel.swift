@@ -55,9 +55,29 @@ final class AppModel {
         self.core = core
         startupError = failure
         bridge.model = self
+        applyMediaPolicy()
         reloadChats()
+        #if DEBUG
+        // Development aid: `-TappoOpenChat <id>` opens a chat at launch.
+        if let id = UserDefaults.standard.string(forKey: "TappoOpenChat") { selectedChatId = id }
+        #endif
         core?.start()
+        // Old media also expire while the app stays open.
+        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak core] _ in
+            DispatchQueue.global(qos: .utility).async { core?.evictMediaCache() }
+        }
         notifier.requestPermission()
+    }
+
+    /// Pushes the cache size and retention from Settings to the core.
+    func applyMediaPolicy() {
+        let defaults = UserDefaults.standard
+        let mb = defaults.object(forKey: Prefs.mediaCacheMB) as? Int ?? 250
+        let days = defaults.object(forKey: Prefs.mediaRetentionDays) as? Int ?? 7
+        let core = core
+        DispatchQueue.global(qos: .utility).async {
+            core?.setMediaCachePolicy(maxBytes: UInt64(mb) * 1_048_576, maxAgeSecs: UInt64(days) * 86_400)
+        }
     }
 
     var selectedChat: ChatSummary? {
