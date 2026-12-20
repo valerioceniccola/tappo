@@ -84,11 +84,24 @@ struct ConversationView: View {
         withEditing(stack)
         // Room under the toolbar for Messages' header: a big photo with
         // the name in a glass capsule under it, over the messages.
-        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: 26) }
+        // The pinned message floats under it, in glass, never as a band
+        // (a band stopped the messages reaching the toolbar, which then
+        // drew itself opaque over the photo).
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: pinned.isEmpty ? 26 : 70) }
         .overlay(alignment: .top) {
             if let chat {
-                ChatHeader(chat: chat, subtitle: subtitle(chat), model: model)
-                    .ignoresSafeArea(edges: .top)
+                VStack(spacing: 6) {
+                    ChatHeader(chat: chat, subtitle: subtitle(chat), model: model)
+                    if !pinned.isEmpty {
+                        PinnedBar(pinned: pinned, index: pinIndex % pinned.count) { message in
+                            reveal = (message.messageId, (reveal?.count ?? 0) + 1)
+                            pinIndex += 1
+                        }
+                        .frame(maxWidth: 520)
+                        .padding(.horizontal, 16)
+                    }
+                }
+                .ignoresSafeArea(edges: .top)
             }
         }
         .modifier(HiddenTitle(title: chat?.title ?? ""))
@@ -183,12 +196,6 @@ struct ConversationView: View {
                 SearchBar(query: $query, position: hits.isEmpty ? nil : (hitIndex + 1, hits.count),
                           onSubmit: runSearch, onOlder: { step(-1) }, onNewer: { step(1) },
                           onClose: { searching = false; query = ""; hits = [] })
-            }
-            if !pinned.isEmpty {
-                PinnedBar(pinned: pinned, index: pinIndex % pinned.count) { message in
-                    reveal = (message.messageId, (reveal?.count ?? 0) + 1)
-                    pinIndex += 1
-                }
             }
             ZStack {
             // Under the toolbar and the sidebar's glass too, as in Messages:
@@ -827,10 +834,12 @@ private struct PinnedBar: View {
     let index: Int
     let onSelect: (PinnedMessage) -> Void
 
+    /// A floating glass capsule on one line: pin, author, text; a click
+    /// goes to the message (and on to the next pinned one).
     var body: some View {
         let current = pinned[index]
         Button { onSelect(current) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if pinned.count > 1 {
                     VStack(spacing: 2) {
                         ForEach(pinned.indices, id: \.self) { i in
@@ -838,25 +847,25 @@ private struct PinnedBar: View {
                                 .frame(width: 2)
                         }
                     }
-                    .frame(height: 30)
+                    .frame(height: 18)
                 }
-                Image(systemName: "pin.fill").foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(current.fromMe ? "Tu" : (current.senderName ?? "Messaggio fissato"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Palette.accent)
-                    Text(current.preview).font(.callout).lineLimit(1).foregroundStyle(.secondary)
-                }
-                Spacer()
+                Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(current.fromMe ? "Tu" : (current.senderName ?? "Fissato"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                    .fixedSize()
+                Text(current.preview)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(Palette.incoming)
-            .contentShape(Rectangle())
+            .frame(height: 32)
+            .modifier(GlassCapsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Messaggio fissato: \(current.preview)")
-        .overlay(alignment: .bottom) { Divider() }
     }
 }
 

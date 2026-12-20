@@ -227,8 +227,11 @@ struct MessageBubble: View {
                     .modifier(SelectableOnHover(active: hovering))
                     .overlay(alignment: .bottomTrailing) { meta.offset(y: 2) }
             } else if isVoice {
-                // The time on the duration's line, bottom right.
-                content.overlay(alignment: .bottomTrailing) { meta }
+                // One row like Messages: the time follows the duration.
+                HStack(alignment: .center, spacing: 8) {
+                    content
+                    meta
+                }
             } else {
                 content
                 meta.frame(maxWidth: .infinity, alignment: .trailing)
