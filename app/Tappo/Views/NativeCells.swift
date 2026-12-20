@@ -150,14 +150,9 @@ enum NativeBubble {
             out.append(NSAttributedString(string: " ", attributes: secondary))
             switch m.status {
             case .pending: symbol("clock", .secondaryLabelColor, size: 9)
-            case .sent: symbol("checkmark", .secondaryLabelColor, size: 9, weight: .semibold)
-            case .delivered:
-                symbol("checkmark", .secondaryLabelColor, size: 9, weight: .semibold, kern: -6)
-                symbol("checkmark", .secondaryLabelColor, size: 9, weight: .semibold)
-            case .read:
-                let blue = NSColor(Palette.readTicks)
-                symbol("checkmark", blue, size: 9, weight: .semibold, kern: -6)
-                symbol("checkmark", blue, size: 9, weight: .semibold)
+            case .sent: out.append(Ticks.attachment(1, .secondaryLabelColor, font: caption2))
+            case .delivered: out.append(Ticks.attachment(2, .secondaryLabelColor, font: caption2))
+            case .read: out.append(Ticks.attachment(2, NSColor(Palette.readTicks), font: caption2))
             case .failed: symbol("exclamationmark.circle.fill", .systemRed, size: 9)
             }
         }

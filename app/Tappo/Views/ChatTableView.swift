@@ -347,11 +347,11 @@ final class ChatCell: NSTableCellView {
             }
             switch chat.lastMessageStatus {
             case .pending: symbol("clock", tick)
-            case .sent: symbol("checkmark", tick)
-            case .delivered: symbol("checkmark", tick, kern: -6); symbol("checkmark", tick)
+            case .sent: out.append(Ticks.attachment(1, tick, font: font))
+            case .delivered: out.append(Ticks.attachment(2, tick, font: font))
             case .read:
                 let blue = selected ? NSColor.white : NSColor(Palette.readTicks)
-                symbol("checkmark", blue, kern: -6); symbol("checkmark", blue)
+                out.append(Ticks.attachment(2, blue, font: font))
             case .failed: symbol("exclamationmark.circle.fill", .systemRed)
             }
             out.append(NSAttributedString(string: " ", attributes: [.font: font]))

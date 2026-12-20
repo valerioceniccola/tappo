@@ -375,28 +375,17 @@ struct StatusIcon: View {
         case .pending:
             Image(systemName: "clock").font(.caption2).foregroundStyle(.secondary)
         case .sent:
-            Image(systemName: "checkmark").font(.caption2).foregroundStyle(.secondary)
+            Image(nsImage: Ticks.image(1, .secondaryLabelColor, height: 10))
         case .delivered:
-            DoubleCheck().foregroundStyle(.secondary)
+            Image(nsImage: Ticks.image(2, .secondaryLabelColor, height: 10)).accessibilityLabel("Consegnato")
         case .read:
-            DoubleCheck().foregroundStyle(Palette.readTicks)
+            Image(nsImage: Ticks.image(2, NSColor(Palette.readTicks), height: 10)).accessibilityLabel("Letto")
         case .failed:
             Image(systemName: "exclamationmark.circle.fill").font(.caption2).foregroundStyle(.red)
         }
     }
 }
 
-private struct DoubleCheck: View {
-    var body: some View {
-        ZStack {
-            Image(systemName: "checkmark").offset(x: -3)
-            Image(systemName: "checkmark").offset(x: 2)
-        }
-        .font(.system(size: 9, weight: .semibold))
-        .frame(width: 16)
-        .accessibilityLabel("Consegnato")
-    }
-}
 
 /// A leading-aligned column as wide as its widest child (within the offered
 /// width), with every child offered that width: a quote box spans the bubble
