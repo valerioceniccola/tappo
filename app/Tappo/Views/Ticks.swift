@@ -13,7 +13,10 @@ enum Ticks {
         let key = "\(count)|\(color)|\(height)"
         if let cached = cache[key] { return cached }
         let s = height / 11
-        let width = (count == 2 ? 16 : 11) * s
+        // Always as wide as the double check (one check sits on its left), so
+        // a bubble keeps its width when sent turns into delivered.
+        let width = 16 * s
+        _ = count
         let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
             color.setStroke()
             func stroke(_ points: [CGPoint]) {
@@ -36,6 +39,17 @@ enum Ticks {
         image.accessibilityDescription = count == 2 ? "Consegnato" : "Inviato"
         cache[key] = image
         return image
+    }
+
+    /// Any other status glyph (clock, failed) in the same fixed slot.
+    static func slot(_ glyph: NSImage, height: CGFloat) -> NSImage {
+        let s = height / 11
+        let size = NSSize(width: 16 * s, height: height)
+        return NSImage(size: size, flipped: false) { _ in
+            let g = glyph.size
+            glyph.draw(in: NSRect(x: 0, y: (size.height - g.height) / 2, width: g.width, height: g.height))
+            return true
+        }
     }
 
     /// As a text attachment sitting on the baseline of a line of text.

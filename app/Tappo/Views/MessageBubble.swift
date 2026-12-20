@@ -226,13 +226,16 @@ struct MessageBubble: View {
                     + Text(verbatim: "  " + metaPlaceholder).font(.caption2).foregroundColor(.clear))
                     .modifier(SelectableOnHover(active: hovering))
                     .overlay(alignment: .bottomTrailing) { meta.offset(y: 2) }
+            } else if isVoice {
+                // The time on the duration's line, bottom right.
+                content.overlay(alignment: .bottomTrailing) { meta }
             } else {
                 content
                 meta.frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, isVoice ? 8 : 12)
+        .padding(.vertical, isVoice ? 8 : 7)
         .background(
             RoundedRectangle(cornerRadius: 17)
                 .fill(message.fromMe ? Palette.outgoing : Palette.incoming)
@@ -248,6 +251,12 @@ struct MessageBubble: View {
     private var replyTint: Color {
         if message.replyFromMe { return Palette.accent }
         return message.replySenderId.map(Palette.tint(for:)) ?? Palette.accent
+    }
+
+    private var isVoice: Bool {
+        guard let info = message.media, !message.deleted else { return false }
+        return message.kind == .voice || message.kind == .audio
+            || (message.kind == .document && FileMediaView.isAudio(info))
     }
 
     private var inlineMeta: Bool {
@@ -374,6 +383,7 @@ struct StatusIcon: View {
         switch status {
         case .pending:
             Image(systemName: "clock").font(.caption2).foregroundStyle(.secondary)
+                .frame(width: 15, alignment: .leading)
         case .sent:
             Image(nsImage: Ticks.image(1, .secondaryLabelColor, height: 10))
         case .delivered:
@@ -382,6 +392,7 @@ struct StatusIcon: View {
             Image(nsImage: Ticks.image(2, NSColor(Palette.readTicks), height: 10)).accessibilityLabel("Letto")
         case .failed:
             Image(systemName: "exclamationmark.circle.fill").font(.caption2).foregroundStyle(.red)
+                .frame(width: 15, alignment: .leading)
         }
     }
 }

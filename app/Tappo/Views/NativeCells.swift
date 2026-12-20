@@ -136,6 +136,16 @@ enum NativeBubble {
             if kern != 0 { s.addAttribute(.kern, value: kern, range: NSRange(location: 0, length: s.length)) }
             out.append(s)
         }
+        // Clock and failed sit in the ticks' fixed slot.
+        func slotted(_ name: String, _ color: NSColor) {
+            guard let glyph = symbolImage(name, color, size: 9, weight: .regular) else { return }
+            let height = (caption2.capHeight + 2).rounded()
+            let image = Ticks.slot(glyph, height: height)
+            let a = NSTextAttachment()
+            a.image = image
+            a.bounds = NSRect(x: 0, y: -0.5, width: image.size.width, height: image.size.height)
+            out.append(NSAttributedString(attachment: a))
+        }
         if m.starred {
             symbol("star.fill", .secondaryLabelColor, size: 8)
             out.append(NSAttributedString(string: " ", attributes: secondary))
@@ -149,11 +159,11 @@ enum NativeBubble {
         if m.fromMe {
             out.append(NSAttributedString(string: " ", attributes: secondary))
             switch m.status {
-            case .pending: symbol("clock", .secondaryLabelColor, size: 9)
+            case .pending: slotted("clock", .secondaryLabelColor)
             case .sent: out.append(Ticks.attachment(1, .secondaryLabelColor, font: caption2))
             case .delivered: out.append(Ticks.attachment(2, .secondaryLabelColor, font: caption2))
             case .read: out.append(Ticks.attachment(2, NSColor(Palette.readTicks), font: caption2))
-            case .failed: symbol("exclamationmark.circle.fill", .systemRed, size: 9)
+            case .failed: slotted("exclamationmark.circle.fill", .systemRed)
             }
         }
         return out
@@ -323,8 +333,10 @@ enum NativeBubble {
         l.quote = shift(l.quote)
         l.body = l.body.offsetBy(dx: x, dy: 0)
         let metaY = l.metaOwnLine ? l.body.maxY : l.body.maxY - metaSize.height + 1
-        l.meta = NSRect(x: l.bubble.maxX - 12 - metaSize.width, y: metaY,
-                        width: metaSize.width, height: metaSize.height)
+        // The label draws 2 pt in from its frame: room for that, so the ticks
+        // end 12 pt from the edge like the text, never clipped.
+        l.meta = NSRect(x: l.bubble.maxX - 10 - (metaSize.width + 4), y: metaY,
+                        width: metaSize.width + 4, height: metaSize.height)
         l.height = l.bubble.maxY
         if !m.reactions.isEmpty {
             let s = self.size(reactionsText(m.reactions), width: .greatestFiniteMagnitude, lines: 1)

@@ -474,9 +474,9 @@ struct MessageListView: NSViewRepresentable {
                     AlbumView(messages: messages, isGroup: parent.isGroup, showSender: showSender)
                         .id(messages[0].id)
                         .padding(.horizontal, 16)
-                        // The cell's own width, whatever the column says:
-                        // a fixed width wider than the cell got cut at both ends.
-                        .frame(maxWidth: .infinity)
+                        // The width the row was measured at (the cells ignore
+                        // the window's safe area, so this matches the cell).
+                        .frame(width: width)
                         .environment(parent.model)
                 )
             case .message(let message, let showSender):
@@ -489,9 +489,9 @@ struct MessageListView: NSViewRepresentable {
                         .environment(\.jumpToMessage, JumpAction(run: parent.onJump))
                         .environment(\.bubbleMaxWidth, max((width - 32) * 0.7, 120))
                         .padding(.horizontal, 16)
-                        // The cell's own width, whatever the column says:
-                        // a fixed width wider than the cell got cut at both ends.
-                        .frame(maxWidth: .infinity)
+                        // The width the row was measured at (the cells ignore
+                        // the window's safe area, so this matches the cell).
+                        .frame(width: width)
                         .environment(parent.model)
                 )
             }
