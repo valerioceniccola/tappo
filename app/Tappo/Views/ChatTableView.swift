@@ -15,7 +15,8 @@ struct ChatTableView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let table = NSTableView()
+        let table = ChatTable()
+        table.onPick = { [weak coordinator = context.coordinator] row in coordinator?.pick(row) }
         table.headerView = nil
         table.style = .sourceList
         table.rowHeight = 58
@@ -110,6 +111,23 @@ struct ChatTableView: NSViewRepresentable {
             return cell
         }
 
+        /// A click or an arrow key: the model changes first, and the row is
+        /// highlighted in the same update that shows the chat.
+        func pick(_ row: Int) {
+            guard let parent, row >= 0, row < chats.count else { return }
+            let id = chats[row].id
+            if parent.model.selectedChatId != id { parent.model.selectedChatId = id }
+        }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let id = NSUserInterfaceItemIdentifier("chatRow")
+            return (tableView.makeView(withIdentifier: id, owner: nil) as? ChatRowView) ?? {
+                let view = ChatRowView()
+                view.identifier = id
+                return view
+            }()
+        }
+
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !settingSelection, let table, let parent else { return }
             let row = table.selectedRow
@@ -126,6 +144,45 @@ struct ChatTableView: NSViewRepresentable {
                 menu.addItem(item)
             }
         }
+    }
+}
+
+/// Opens a chat on mouse down, not on mouse up as NSTableView selects, and
+/// leaves the highlight to the model: the row turns blue together with the
+/// chat appearing, not a click earlier.
+final class ChatTable: NSTableView {
+    var onPick: (Int) -> Void = { _ in }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        guard row >= 0 else { return super.mouseDown(with: event) }
+        window?.makeFirstResponder(self)
+        onPick(row)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let down = event.keyCode == 125, up = event.keyCode == 126
+        guard (down || up), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else {
+            return super.keyDown(with: event)
+        }
+        let current = selectedRow
+        let next = current < 0 ? 0 : current + (down ? 1 : -1)
+        guard next >= 0, next < numberOfRows else { return }
+        scrollRowToVisible(next)
+        onPick(next)
+    }
+}
+
+/// The open chat on a soft gray, as in WhatsApp, instead of the system blue;
+/// texts keep their colors.
+final class ChatRowView: NSTableRowView {
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 6, dy: 1)
+        NSColor.labelColor.withAlphaComponent(0.1).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
     }
 }
 
