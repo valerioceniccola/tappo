@@ -24,7 +24,7 @@ struct ChatTableView: NSViewRepresentable {
         // The row draws its own selection (ChatRowView): the source list's
         // material otherwise turns it gray whenever the window is not key.
         table.selectionHighlightStyle = .none
-        table.rowHeight = 70
+        table.rowHeight = 76
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.backgroundColor = .clear
         table.allowsEmptySelection = true
@@ -230,7 +230,8 @@ final class ChatRowView: NSTableRowView {
         }
         guard !isNextRowSelected else { return }
         NSColor.separatorColor.setFill()
-        NSRect(x: 72, y: bounds.maxY - 0.5, width: bounds.width - 72 - 14, height: 0.5).fill()
+        // From the text to the time's edge, as in Messages.
+        NSRect(x: 68, y: bounds.maxY - 0.5, width: bounds.width - 68 - 18, height: 0.5).fill()
     }
 }
 
@@ -344,7 +345,8 @@ final class ChatCell: NSTableCellView {
         let accent = NSColor(Palette.accent)
         let unread = chat.unreadCount > 0
         title.stringValue = chat.title
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: unread ? .semibold : .regular)
+        // Bold for every chat, as in Messages; unread ones stand out by their badge.
+        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .bold)
         title.textColor = selected ? .white : .labelColor
         time.stringValue = Formatters.listTime(chat.lastMessageAt)
         time.textColor = selected ? .white.withAlphaComponent(0.75) : (unread ? accent : .secondaryLabelColor)
@@ -398,12 +400,13 @@ final class ChatCell: NSTableCellView {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
-        // 8 pt inside the capsule, which is 8 pt in from the sidebar.
-        let left: CGFloat = 16, right: CGFloat = 18
-        avatar.frame = NSRect(x: left, y: (h - 44) / 2, width: 44, height: 44)
-        let textX = left + 44 + 10
+        // Measured on Messages: capsule 8 pt from the sidebar, 40 pt photo
+        // 12 pt inside it, text 8 pt after it, time 10 pt from the right.
+        let left: CGFloat = 20, right: CGFloat = 18
+        avatar.frame = NSRect(x: left, y: (h - 40) / 2, width: 40, height: 40)
+        let textX = left + 40 + 8
         // Name and time on top, two lines of preview under them.
-        let topY = h - 12 - 17
+        let topY = h - 13 - 17
         // Measured from the text itself, with room to spare: the name gives
         // way, never the time.
         let timeWidth = ceil((time.attributedStringValue.size().width)) + 4

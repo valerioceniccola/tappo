@@ -632,9 +632,9 @@ struct AudioMessageView: View {
 
     @State private var hovering = false
 
-    /// Like Messages: one compact row with the white play button, the
-    /// waveform and the duration on the right (the elapsed time while
-    /// playing); the speed sits before the duration, shown while it matters.
+    /// Like Messages and WhatsApp: a white play button, the waveform over
+    /// the whole width, under it on the left the duration (the elapsed time
+    /// while playing) and the speed; the bubble's time sits bottom right.
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .center, spacing: 8) {
@@ -645,33 +645,37 @@ struct AudioMessageView: View {
                             ProgressView().controlSize(.small).tint(bubbleColor)
                         } else {
                             Image(systemName: isCurrent && center.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: 14, weight: .bold))
                                 .foregroundStyle(bubbleColor)
                                 .offset(x: isCurrent && center.isPlaying ? 0 : 1.5)
                         }
                     }
-                    .frame(width: 30, height: 30)
+                    .frame(width: 34, height: 34)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isCurrent && center.isPlaying ? "Pausa" : "Riproduci")
 
-                GeometryReader { geo in
-                    waveform
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                            if isCurrent { center.seek(to: value.location.x / geo.size.width) }
-                        })
+                VStack(alignment: .leading, spacing: 1) {
+                    GeometryReader { geo in
+                        waveform
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                                if isCurrent { center.seek(to: value.location.x / geo.size.width) }
+                            })
+                    }
+                    .frame(height: 24)
+                    HStack(spacing: 6) {
+                        Text(timeLabel)
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                        // Always in the layout, so hovering moves nothing.
+                        speedButton
+                            .opacity(isCurrent || hovering ? 1 : 0)
+                            .allowsHitTesting(isCurrent || hovering)
+                    }
+                    .frame(height: 15)
                 }
-                .frame(height: 22)
-
-                // Always in the layout, so hovering moves nothing.
-                speedButton
-                    .opacity(isCurrent || hovering ? 1 : 0)
-                    .allowsHitTesting(isCurrent || hovering)
-                Text(timeLabel)
-                    .font(.system(size: 12))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
             }
             if fetcher.failure == .expired {
                 Text("Premi ▶ per riscaricarlo").font(.caption2).foregroundStyle(.secondary)
@@ -680,7 +684,7 @@ struct AudioMessageView: View {
                 Text("Non disponibile, premi ▶ per riprovare").font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .frame(width: 250)
+        .frame(width: 236)
         .onHover { hovering = $0 }
     }
 
