@@ -40,6 +40,10 @@ final class AppModel {
     var startupError: String?
     /// Bumped when a chat's messages change; the open conversation watches it.
     private(set) var messageRevisions: [String: Int] = [:]
+    /// "sta scrivendo…" and the like, per chat, until it expires.
+    private(set) var activities: [String: (text: String, until: Date)] = [:]
+    /// One-to-one chats: online now, or last seen (Unix seconds).
+    private(set) var presence: [String: (online: Bool, lastSeen: Int64?)] = [:]
 
     let core: TappoCore?
     private let bridge: ListenerBridge
@@ -62,6 +66,11 @@ final class AppModel {
         self.core = core
         startupError = failure
         bridge.model = self
+        for (name, online) in [(NSApplication.didBecomeActiveNotification, true), (NSApplication.didResignActiveNotification, false)] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateOnline(online) }
+            }
+        }
         applyMediaPolicy()
         reloadChats()
         #if DEBUG
@@ -187,6 +196,7 @@ final class AppModel {
     }
 
     func send(_ text: String, in chatId: String) {
+        stopTyping()
         let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
         do {
             try core?.sendText(chatId: chatId, text: text, replyToId: reply)
@@ -316,7 +326,77 @@ final class AppModel {
 
     fileprivate func connectionChanged(_ state: ConnectionState) {
         connection = state
-        if state == .connected { qrCode = nil }
+        if state == .connected {
+            qrCode = nil
+            updateOnline(NSApp.isActive)
+        }
+    }
+
+    /// Online while Tappo is in front (like WhatsApp on the computer).
+    private func updateOnline(_ online: Bool) {
+        guard connection == .connected else { return }
+        core?.setOnline(online: online)
+        // Contacts' presence reaches us only while we are online: ask again.
+        if online, let chat = selectedChatId { core?.subscribePresence(chatId: chat) }
+    }
+
+    fileprivate func activity(_ chatId: String, name: String?, kind: ChatActivityKind) {
+        let text: String
+        switch kind {
+        case .typing: text = name.map { "\($0) sta scrivendo…" } ?? "sta scrivendo…"
+        case .recording: text = name.map { "\($0) sta registrando…" } ?? "sta registrando un audio…"
+        case .idle:
+            activities[chatId] = nil
+            return
+        }
+        // WhatsApp repeats "composing" while typing; without news it ends.
+        let until = Date().addingTimeInterval(8)
+        activities[chatId] = (text, until)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8.1) { [weak self] in
+            if let entry = self?.activities[chatId], entry.until <= Date() { self?.activities[chatId] = nil }
+        }
+    }
+
+    func activityText(_ chatId: String) -> String? {
+        activities[chatId]?.text
+    }
+
+    fileprivate func presenceChanged(_ chatId: String, online: Bool, lastSeen: Int64?) {
+        presence[chatId] = (online, lastSeen ?? presence[chatId]?.lastSeen)
+        if !online, activities[chatId] != nil { activities[chatId] = nil }
+    }
+
+    /// Our own typing, sent at most every few seconds and stopped after a pause.
+    private var typingChat: String?
+    private var typingSentAt = Date.distantPast
+    private var typingStop: DispatchWorkItem?
+
+    func userTyped(in chatId: String) {
+        guard connection == .connected else { return }
+        if typingChat != chatId || Date().timeIntervalSince(typingSentAt) > 5 {
+            if let previous = typingChat, previous != chatId { core?.sendActivity(chatId: previous, activity: .idle) }
+            core?.sendActivity(chatId: chatId, activity: .typing)
+            typingChat = chatId
+            typingSentAt = Date()
+        }
+        typingStop?.cancel()
+        let stop = DispatchWorkItem { [weak self] in self?.stopTyping() }
+        typingStop = stop
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: stop)
+    }
+
+    func stopTyping() {
+        typingStop?.cancel()
+        guard let chat = typingChat else { return }
+        core?.sendActivity(chatId: chat, activity: .idle)
+        typingChat = nil
+        typingSentAt = .distantPast
+    }
+
+    func recording(_ on: Bool, in chatId: String) {
+        guard connection == .connected else { return }
+        stopTyping()
+        core?.sendActivity(chatId: chatId, activity: on ? .recording : .idle)
     }
 
     fileprivate func chatsChanged() {
@@ -361,6 +441,12 @@ final class ListenerBridge: CoreListener, @unchecked Sendable {
     func onMessagesChanged(chatId: String) { onMain { $0.messagesChanged(chatId) } }
     func onIncomingMessage(chat: ChatSummary, message: ChatMessage) { onMain { $0.incoming(chat, message) } }
     func onSyncProgress(percent: UInt32) { onMain { $0.syncProgressChanged(percent) } }
+    func onChatActivity(chatId: String, name: String?, activity: ChatActivityKind) {
+        onMain { $0.activity(chatId, name: name, kind: activity) }
+    }
+    func onPresence(chatId: String, online: Bool, lastSeen: Int64?) {
+        onMain { $0.presenceChanged(chatId, online: online, lastSeen: lastSeen) }
+    }
 }
 
 extension ChatSummary: Identifiable {}

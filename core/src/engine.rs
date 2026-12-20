@@ -424,6 +424,47 @@ impl TappoCore {
         Ok(())
     }
 
+    /// Online while Tappo is in front, as WhatsApp on the computer does;
+    /// offline otherwise, so the phone keeps getting notifications.
+    pub fn set_online(&self, online: bool) {
+        let Some(client) = self.inner.client.lock().unwrap().clone() else { return };
+        self.rt.spawn(async move {
+            let result = if online { client.presence().set_available().await } else { client.presence().set_unavailable().await };
+            if let Err(e) = result {
+                log(&format!("presence failed: {e}"));
+            }
+        });
+    }
+
+    /// Asks to be told when a contact is online (one-to-one chats).
+    pub fn subscribe_presence(&self, chat_id: String) {
+        let Ok(jid) = chat_id.parse::<Jid>() else { return };
+        if jid.is_group() {
+            return;
+        }
+        let Some(client) = self.inner.client.lock().unwrap().clone() else { return };
+        self.rt.spawn(async move {
+            if let Err(e) = client.presence().subscribe(jid).await {
+                log(&format!("presence subscribe failed: {e}"));
+            }
+        });
+    }
+
+    /// Tells the chat we are typing, recording or stopped.
+    pub fn send_activity(&self, chat_id: String, activity: ChatActivityKind) {
+        use whatsapp_rust::types::presence::ChatActivity;
+        let Ok(jid) = chat_id.parse::<Jid>() else { return };
+        let Some(client) = self.inner.client.lock().unwrap().clone() else { return };
+        let state = match activity {
+            ChatActivityKind::Typing => ChatActivity::Typing,
+            ChatActivityKind::Recording => ChatActivity::RecordingAudio,
+            ChatActivityKind::Idle => ChatActivity::Idle,
+        };
+        self.rt.spawn(async move {
+            let _ = client.chatstate().send(&jid, state).await;
+        });
+    }
+
     /// Edits one of our text messages for everyone. Shown at once, then sent.
     pub fn edit_message(&self, chat_id: String, message_id: String, text: String) -> Result<(), CoreError> {
         let text = text.trim_end().to_string();
@@ -940,6 +981,35 @@ impl Inner {
                 }
             }
             Event::Receipt(r) => self.on_receipt(r),
+            Event::ChatPresence(p) => {
+                use whatsapp_rust::types::presence::ChatActivity;
+                if p.source.is_from_me {
+                    return;
+                }
+                let activity = match p.state {
+                    ChatActivity::Typing => ChatActivityKind::Typing,
+                    ChatActivity::RecordingAudio => ChatActivityKind::Recording,
+                    _ => ChatActivityKind::Idle,
+                };
+                let (chat_id, name) = {
+                    let store = self.store.lock().unwrap();
+                    let chat = store.canonical(&p.source.chat.to_non_ad_string());
+                    let name = if p.source.is_group {
+                        let sender = store.canonical(&p.source.sender.to_non_ad_string());
+                        Some(store.display_name(&sender).unwrap_or_else(|| crate::store::fallback_title(&sender)))
+                    } else {
+                        None
+                    };
+                    (chat, name)
+                };
+                self.listener.on_chat_activity(chat_id, name, activity);
+            }
+            Event::Presence(p) => {
+                use whatsapp_rust::types::presence::PresenceStatus;
+                let chat_id = self.store.lock().unwrap().canonical(&p.from.to_non_ad_string());
+                let online = matches!(p.status, PresenceStatus::Available);
+                self.listener.on_presence(chat_id, online, p.last_seen.as_ref().map(|t| t.as_secs()));
+            }
             Event::HistorySync(_) => {
                 // Decoding history is CPU work: keep it off the async workers.
                 let inner = self.clone();

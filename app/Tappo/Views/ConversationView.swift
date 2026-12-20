@@ -77,7 +77,7 @@ struct ConversationView: View {
         }
         // Members need the connection, which may come after the chat opens.
         .onChange(of: model.connection) {
-            if model.connection == .connected && members == nil { loadExtras() }
+            if model.connection == .connected { loadExtras() }
         }
         .onChange(of: model.revision(of: chatId)) {
             reload()
@@ -254,6 +254,7 @@ struct ConversationView: View {
     /// Pinned messages now; group members from the network, then cached.
     private func loadExtras() {
         pinned = (try? model.core?.pinnedMessages(chatId: chatId)) ?? []
+        if model.connection == .connected { model.core?.subscribePresence(chatId: chatId) }
         guard chatId.hasSuffix("@g.us") else { return }
         let id = chatId, core = model.core
         if let known = Self.memberCache[id] { members = known; return }
@@ -281,10 +282,25 @@ struct ConversationView: View {
 
     private func subtitle(_ chat: ChatSummary?) -> String {
         guard let chat else { return " " }
+        if let activity = model.activityText(chat.id) { return activity }
         if chat.isGroup { return members ?? "Gruppo" }
+        if let presence = model.presence[chat.id] {
+            if presence.online { return "online" }
+            if let seen = presence.lastSeen, seen > 0 { return Self.lastSeen(seen) }
+        }
         let parts = chat.id.split(separator: "@")
         if parts.count == 2, parts[1] == "s.whatsapp.net", chat.title != "+\(parts[0])" { return "+\(parts[0])" }
         return " "
+    }
+
+    /// "ultimo accesso oggi alle 12:30", "ieri alle…", "il 12/12 alle…".
+    static func lastSeen(_ seconds: Int64) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(seconds))
+        let time = date.formatted(date: .omitted, time: .shortened)
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "ultimo accesso oggi alle \(time)" }
+        if calendar.isDateInYesterday(date) { return "ultimo accesso ieri alle \(time)" }
+        return "ultimo accesso il \(date.formatted(.dateTime.day().month(.twoDigits))) alle \(time)"
     }
 
     private func reload() {
@@ -386,8 +402,12 @@ struct ComposerView: View {
             }
             if recorder.isRecording {
                 RecordingBar(recorder: recorder, onSend: {
+                    if let chatId = model.selectedChatId { model.recording(false, in: chatId) }
                     if let recording = recorder.stop() { onVoice(recording) } else { NSSound.beep() }
                 })
+                .onDisappear {
+                    if let chatId = model.selectedChatId { model.recording(false, in: chatId) }
+                }
             } else {
             HStack(alignment: .bottom, spacing: 10) {
                 Button(action: pickFiles) {
@@ -440,12 +460,18 @@ struct ComposerView: View {
                         model.replyingTo = nil
                         return .handled
                     }
+                    .onChange(of: draft) { _, new in
+                        if !new.isEmpty, model.editing == nil, let chatId = model.selectedChatId { model.userTyped(in: chatId) }
+                    }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 18).fill(Palette.incoming))
                 if showsMic {
                     Button {
-                        Task { micDenied = !(await recorder.start()) }
+                        Task {
+                            micDenied = !(await recorder.start())
+                            if !micDenied, let chatId = model.selectedChatId { model.recording(true, in: chatId) }
+                        }
                     } label: {
                         Image(systemName: "mic.fill")
                             .font(.system(size: 18))

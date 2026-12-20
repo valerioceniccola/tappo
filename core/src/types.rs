@@ -185,6 +185,18 @@ pub trait CoreListener: Send + Sync {
     fn on_incoming_message(&self, chat: ChatSummary, message: ChatMessage);
     /// History sync progress, 0–100.
     fn on_sync_progress(&self, percent: u32);
+    /// Someone is typing or recording in a chat (or stopped: `Idle`).
+    /// `name` is set in groups.
+    fn on_chat_activity(&self, chat_id: String, name: Option<String>, activity: ChatActivityKind);
+    /// A contact came online or went offline (`last_seen`: Unix seconds).
+    fn on_presence(&self, chat_id: String, online: bool, last_seen: Option<i64>);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum ChatActivityKind {
+    Typing,
+    Recording,
+    Idle,
 }
 
 /// What the chat list's context menu can do; synced to the phone.

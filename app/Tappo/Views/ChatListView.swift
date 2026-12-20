@@ -143,6 +143,7 @@ private struct StatusBanner: View {
 
 struct ChatRow: View {
     let chat: ChatSummary
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(spacing: 10) {
@@ -158,6 +159,12 @@ struct ChatRow: View {
                         .foregroundStyle(chat.unreadCount > 0 ? Palette.accent : .secondary)
                 }
                 HStack(spacing: 4) {
+                    if let activity = model.activityText(chat.id) {
+                        Text(activity)
+                            .font(.callout)
+                            .foregroundStyle(Palette.accent)
+                            .lineLimit(1)
+                    } else {
                     if chat.lastMessageFromMe {
                         StatusIcon(status: chat.lastMessageStatus)
                     }
@@ -165,6 +172,7 @@ struct ChatRow: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    }
                     Spacer(minLength: 4)
                     if chat.muted {
                         Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.tertiary)
