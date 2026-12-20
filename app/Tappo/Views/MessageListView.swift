@@ -77,10 +77,23 @@ struct MessageListView: NSViewRepresentable {
             case day(String)
             case unread(Int)
             case message(ChatMessage, showSender: Bool)
+            case album([ChatMessage], showSender: Bool)
 
             var messageId: String? {
-                if case .message(let m, _) = self { return m.id }
-                return nil
+                switch self {
+                case .message(let m, _): return m.id
+                case .album(let ms, _): return ms.last?.id
+                default: return nil
+                }
+            }
+
+            /// Whether this row shows that message (an album shows several).
+            func holds(_ id: String) -> Bool {
+                switch self {
+                case .message(let m, _): return m.id == id
+                case .album(let ms, _): return ms.contains { $0.id == id }
+                default: return false
+                }
             }
         }
 
@@ -163,7 +176,7 @@ struct MessageListView: NSViewRepresentable {
             }
             if let reveal = view.revealRequest, reveal.count != revealCount {
                 revealCount = reveal.count
-                if let row = rows.firstIndex(where: { $0.messageId == reveal.id }), let scroll {
+                if let row = rows.firstIndex(where: { $0.holds(reveal.id) }), let scroll {
                     let rect = table.rect(ofRow: row)
                     let clip = scroll.contentView
                     clip.scroll(to: NSPoint(x: 0, y: max(rect.midY - clip.bounds.height / 2, -scroll.contentInsets.top)))
@@ -196,15 +209,30 @@ struct MessageListView: NSViewRepresentable {
                 if seen < unread { firstUnread = messages.first?.id }
             }
             var previous: ChatMessage?
-            for message in messages {
+            var index = 0
+            while index < messages.count {
+                let message = messages[index]
                 if message.id == firstUnread {
                     rows.append(.unread(unread))
                 }
                 let newDay = previous.map { !Self.sameDay($0.timestamp, message.timestamp) } ?? true
                 if newDay { rows.append(.day(Formatters.dayHeader(message.timestamp))) }
                 let showSender = newDay || previous?.senderId != message.senderId || previous?.kind == .system
+                // An album: 4+ photos in a row, not split by the unread line or a new day.
+                var end = index + 1
+                while end < messages.count, AlbumView.groupable(messages[end], after: messages[end - 1]),
+                      messages[end].id != firstUnread, Self.sameDay(messages[end].timestamp, message.timestamp) {
+                    end += 1
+                }
+                if end - index >= 4 {
+                    rows.append(.album(Array(messages[index..<end]), showSender: showSender))
+                    previous = messages[end - 1]
+                    index = end
+                    continue
+                }
                 rows.append(.message(message, showSender: showSender))
                 previous = message
+                index += 1
             }
             return rows
         }
@@ -356,6 +384,14 @@ struct MessageListView: NSViewRepresentable {
                         .frame(maxWidth: 460)
                         .frame(maxWidth: .infinity)
                 )
+            case .album(let messages, let showSender):
+                return AnyView(
+                    AlbumView(messages: messages, isGroup: parent.isGroup, showSender: showSender)
+                        .id(messages[0].id)
+                        .padding(.horizontal, 16)
+                        .frame(width: width)
+                        .environment(parent.model)
+                )
             case .message(let message, let showSender):
                 let onReply = parent.onReply
                 return AnyView(
@@ -391,6 +427,8 @@ struct MessageListView: NSViewRepresentable {
             }
             switch rows[row] {
             case .day, .unread: return 38
+            case .album(let ms, let showSender):
+                key = "album|\(ms.map(\.id).joined(separator: ","))|\(ms.last?.status ?? .pending)|\(showSender)|\(parent.isGroup)|\(Int(width))"
             case .message(let m, let showSender):
                 key = "\(m.id)|\(m.text?.count ?? 0)|\(m.edited)|\(m.deleted)|\(m.reactions)|\(m.status)|\(m.media?.cachedPath != nil)|\(m.linkPreview != nil)|\(m.starred)|\(m.forwarded)|\(m.replyPreview?.count ?? -1)|\(showSender)|\(parent.isGroup)|\(Int(width))|\(UserDefaults.standard.double(forKey: Prefs.textSize))"
             }

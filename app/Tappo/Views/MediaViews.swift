@@ -152,6 +152,8 @@ struct VisualMediaView: View {
     @Environment(AppModel.self) private var model
     let message: ChatMessage
     let info: MediaInfo
+    /// A square tile in an album instead of the media's own proportions.
+    var tile: CGSize? = nil
 
     @StateObject private var fetcher = MediaFetcher()
     @State private var image: NSImage?
@@ -275,6 +277,7 @@ struct VisualMediaView: View {
 
     /// Fits the media in 280×320 keeping its proportions.
     private var displaySize: CGSize {
+        if let tile { return tile }
         let maxW: CGFloat = isSticker ? 160 : 280
         let maxH: CGFloat = isSticker ? 160 : 320
         let w = CGFloat(info.width), h = CGFloat(info.height)
