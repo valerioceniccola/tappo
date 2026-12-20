@@ -83,6 +83,10 @@ struct ConversationView: View {
         #endif
         let chat = model.selectedChat
         withEditing(stack)
+            // Under the details the chat steps aside, as in a navigation
+            // push: nothing of it shows under the toolbar either.
+            .opacity(showingInfo ? 0 : 1)
+            .offset(x: showingInfo ? -60 : 0)
         // WhatsApp for Mac's header: profile on the left, the pinned
         // message in the middle, the buttons on the right, each a glass
         // capsule of the toolbar; the messages run on under it.

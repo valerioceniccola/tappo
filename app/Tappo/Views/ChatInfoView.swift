@@ -78,7 +78,6 @@ struct ChatInfoView: View {
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
-        // Under the toolbar too: the conversation must not show above it.
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .task(id: chat.id) { await load() }
     }
