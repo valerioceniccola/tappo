@@ -31,6 +31,7 @@ struct ChatListView: View {
 
             ChatTableView(
                 chats: model.chats,
+                hits: model.messageHits,
                 selectedId: model.selectedChatId,
                 activities: activities,
                 connected: model.connection == .connected,
@@ -39,7 +40,7 @@ struct ChatListView: View {
                 onConfirm: { confirm = $0 }
             )
             .overlay {
-                if model.chats.isEmpty {
+                if model.chats.isEmpty && model.messageHits.isEmpty {
                     Text(model.searchText.isEmpty ? "Nessuna chat" : "Nessun risultato")
                         .foregroundStyle(.secondary)
                 }

@@ -5,6 +5,8 @@ import SwiftUI
 /// diff of hundreds of rows, and a changed chat redraws only its own row.
 struct ChatTableView: NSViewRepresentable {
     let chats: [ChatSummary]
+    /// Messages found by the search: a "Messaggi" heading, then one row each.
+    let hits: [MessageHit]
     let selectedId: String?
     /// "sta scrivendo…" and the like, by chat.
     let activities: [String: String]
@@ -61,6 +63,18 @@ struct ChatTableView: NSViewRepresentable {
         weak var table: NSTableView?
         private var parent: ChatTableView?
         private var chats: [ChatSummary] = []
+        private var hits: [MessageHit] = []
+        /// The "Messaggi" heading's row, when there are hits.
+        private var headerRow: Int { hits.isEmpty ? -1 : chats.count }
+        private func hit(at row: Int) -> MessageHit? {
+            let i = row - chats.count - 1
+            return hits.indices.contains(i) ? hits[i] : nil
+        }
+        /// The chat a row opens: its own, or the one a found message is in.
+        private func chatId(at row: Int) -> String? {
+            if row >= 0 && row < chats.count { return chats[row].id }
+            return hit(at: row)?.chat.id
+        }
         private var activities: [String: String] = [:]
         private var connected = false
         private var listKey: String?
@@ -70,10 +84,13 @@ struct ChatTableView: NSViewRepresentable {
         func update(_ view: ChatTableView) {
             parent = view
             guard let table else { return }
-            let old = chats, oldActivities = activities
+            let old = chats, oldActivities = activities, oldHits = hits
             chats = view.chats
+            hits = view.hits
             activities = view.activities
-            if view.connected != connected {
+            if hits != oldHits {
+                table.reloadData()
+            } else if view.connected != connected {
                 connected = view.connected
                 // Photos missing so far can be fetched now.
                 table.reloadData()
@@ -110,16 +127,38 @@ struct ChatTableView: NSViewRepresentable {
 
         // MARK: Table
 
-        func numberOfRows(in tableView: NSTableView) -> Int { chats.count }
+        func numberOfRows(in tableView: NSTableView) -> Int { chats.count + (hits.isEmpty ? 0 : hits.count + 1) }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { row == headerRow ? 34 : 72 }
+
+        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { row != headerRow }
+
+        func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { false }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            guard row < chats.count, let parent else { return nil }
+            guard let parent else { return nil }
+            if row == headerRow {
+                let id = NSUserInterfaceItemIdentifier("hitsHeader")
+                let label = (tableView.makeView(withIdentifier: id, owner: nil) as? NSTextField) ?? {
+                    let label = NSTextField(labelWithString: "Messaggi")
+                    label.identifier = id
+                    label.font = .systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold)
+                    label.textColor = .controlAccentColor
+                    return label
+                }()
+                return HitsHeader(label)
+            }
             let id = NSUserInterfaceItemIdentifier("chat")
             let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? ChatCell) ?? {
                 let cell = ChatCell()
                 cell.identifier = id
                 return cell
             }()
+            if let hit = hit(at: row) {
+                cell.configure(hit.chat, activity: nil, model: parent.model, online: connected)
+                return cell
+            }
+            guard row < chats.count else { return nil }
             let chat = chats[row]
             cell.configure(chat, activity: activities[chat.id], model: parent.model, online: connected)
             return cell
@@ -128,7 +167,13 @@ struct ChatTableView: NSViewRepresentable {
         /// A click or an arrow key: the model changes first, and the row is
         /// highlighted in the same update that shows the chat.
         func pick(_ row: Int) {
-            guard let parent, row >= 0, row < chats.count else { return }
+            guard let parent else { return }
+            if let hit = hit(at: row) {
+                // A found message: its chat, scrolled to it and highlighted.
+                parent.model.open(hit.chat.id, at: hit.messageId)
+                return
+            }
+            guard row >= 0, row < chats.count else { return }
             let id = chats[row].id
             if parent.model.selectedChatId != id {
                 parent.model.selectedChatId = id
@@ -150,7 +195,13 @@ struct ChatTableView: NSViewRepresentable {
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !settingSelection, let table, let parent else { return }
             let row = table.selectedRow
-            let id = row >= 0 && row < chats.count ? chats[row].id : nil
+            if let hit = hit(at: row) {
+                if parent.model.selectedChatId != hit.chat.id || parent.model.pendingJump == nil {
+                    parent.model.open(hit.chat.id, at: hit.messageId)
+                }
+                return
+            }
+            let id = chatId(at: row)
             if parent.model.selectedChatId != id {
                 parent.model.selectedChatId = id
             } else {
@@ -601,4 +652,19 @@ extension Notification.Name {
 extension Notification.Name {
     /// The chat already open was clicked in the list (object: its id).
     static let chatReselected = Notification.Name("TappoChatReselected")
+}
+
+/// The "Messaggi" heading of the search results, inset like the rows.
+private final class HitsHeader: NSTableCellView {
+    init(_ label: NSTextField) {
+        super.init(frame: .zero)
+        label.removeFromSuperview()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
 }

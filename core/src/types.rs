@@ -333,3 +333,11 @@ pub struct GroupMember {
     pub is_me: bool,
     pub is_admin: bool,
 }
+
+/// A message found by the search in the chat list: the chat it is in,
+/// with the message's time and text in place of the last message.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MessageHit {
+    pub chat: ChatSummary,
+    pub message_id: String,
+}

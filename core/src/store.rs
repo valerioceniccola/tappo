@@ -877,6 +877,53 @@ impl Store {
             .optional()
     }
 
+    /// Messages of every listed chat whose text contains `query` (any
+    /// case), newest first, at most `limit`: a scan of the texts, a few
+    /// tens of ms for tens of thousands of messages.
+    pub fn search_messages(&self, query: &str, limit: u32, now: i64) -> rusqlite::Result<Vec<crate::types::MessageHit>> {
+        let pattern = format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let found: Vec<(String, String, i64, String, bool, Option<String>, Option<String>)> = {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT m.chat_id, m.id, m.ts, m.text, m.from_me, m.sender_id, m.sender_name
+                 FROM messages m JOIN chats c ON c.id = m.chat_id AND c.hidden = 0
+                 WHERE m.deleted = 0 AND m.text LIKE ?1 ESCAPE '\\'
+                 ORDER BY m.ts DESC LIMIT ?2",
+            )?;
+            stmt.query_map(params![pattern, limit], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+        let mut chats: std::collections::HashMap<String, Option<ChatSummary>> = std::collections::HashMap::new();
+        let mut hits = Vec::with_capacity(found.len());
+        for (chat_id, id, ts, text, from_me, sender_id, sender_name) in found {
+            let chat = match chats.get(&chat_id) {
+                Some(c) => c.clone(),
+                None => {
+                    let c = self.chat(&chat_id, now)?;
+                    chats.insert(chat_id.clone(), c.clone());
+                    c
+                }
+            };
+            let Some(mut chat) = chat else { continue };
+            let text = self.resolve_mentions(&text.replace('\n', " "));
+            let preview = if from_me {
+                format!("Tu: {text}")
+            } else if chat.is_group {
+                let name = sender_id.as_deref().and_then(|j| self.display_name(j)).or(sender_name);
+                match name { Some(n) => format!("{n}: {text}"), None => text }
+            } else {
+                text
+            };
+            chat.last_message_at = ts;
+            chat.last_message_preview = Some(preview);
+            chat.last_message_from_me = false;
+            chat.unread_count = 0;
+            hits.push(crate::types::MessageHit { chat, message_id: id });
+        }
+        Ok(hits)
+    }
+
     /// Messages whose text contains `query` (any case), oldest first.
     pub fn search_in_chat(&self, chat_id: &str, query: &str) -> rusqlite::Result<Vec<String>> {
         let pattern = format!("%{}%", query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));

@@ -42,6 +42,8 @@ final class AppModel {
     }
     /// Unread messages of the chat just opened, when it was opened.
     private(set) var openedUnread: (chatId: String, count: Int) = ("", 0)
+    /// Messages found by the list search, under the chats ("Messaggi").
+    var messageHits: [MessageHit] = []
     var searchText = "" {
         didSet { reloadChats() }
     }
@@ -312,6 +314,7 @@ final class AppModel {
         } else {
             list = (try? core.chats(archived: false)) ?? []
         }
+        messageHits = query.isEmpty || filter == .archived ? [] : ((try? core.searchMessages(query: query)) ?? [])
         switch filter {
         case .unread: chats = list.filter { $0.unreadCount > 0 || $0.id == selectedChatId }
         case .groups: chats = list.filter(\.isGroup)

@@ -605,6 +605,16 @@ impl TappoCore {
         Ok(())
     }
 
+    /// Messages of all chats containing `query`, newest first: the
+    /// "Messaggi" part of the chat-list search.
+    pub fn search_messages(&self, query: String) -> Result<Vec<MessageHit>, CoreError> {
+        let q = query.trim();
+        if q.chars().count() < 2 {
+            return Ok(Vec::new());
+        }
+        Ok(self.inner.store.lock().unwrap().search_messages(q, 60, now())?)
+    }
+
     /// Ids of the chat's messages containing `query`, oldest first.
     pub fn search_in_chat(&self, chat_id: String, query: String) -> Result<Vec<String>, CoreError> {
         let query = query.trim();
