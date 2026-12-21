@@ -532,6 +532,22 @@ final class NativeTextCell: NSTableCellView {
             guard let self else { return }
             ReactionPicker.show(for: m, model: c.model, from: self.bubble)
         }
+        view.rootView.onQuickPicker = { [weak self, weak view] in
+            guard let self, let view else { return }
+            self.pickerOpen = true
+            let size = view.bounds.size
+            let button = NSRect(x: m.fromMe ? size.width - 56 : 0, y: (size.height - 26) / 2, width: 26, height: 26)
+            QuickReactions.shared.show(for: m, relativeTo: button, of: view, pick: { emoji in
+                c.model.react(to: m, with: emoji)
+            }, more: { [weak self] in
+                guard let self else { return }
+                ReactionPicker.show(for: m, model: c.model, from: self.bubble)
+            }, closed: { [weak self] in
+                guard let self else { return }
+                self.pickerOpen = false
+                if !self.isMouseInside { self.removeActions() }
+            })
+        }
         view.safeAreaRegions = []
         view.frame = l.actions
         addSubview(view)
@@ -789,6 +805,8 @@ struct HoverActionsView: View {
     let onPicker: (Bool) -> Void
     /// Opens the full emoji picker on the bubble (this view may go away).
     var onFullPicker: () -> Void = {}
+    /// Shows the quick reactions with AppKit (smooth): set by the native cell.
+    var onQuickPicker: (() -> Void)?
 
     @State private var pickerShown = false
     @State private var fullPicker = false
@@ -826,7 +844,7 @@ struct HoverActionsView: View {
     }
 
     private var react: some View {
-        Button { pickerShown = true } label: { icon("face.smiling") }
+        Button { if let onQuickPicker { onQuickPicker() } else { pickerShown = true } } label: { icon("face.smiling") }
             .buttonStyle(.plain).help("Reagisci").accessibilityLabel("Reagisci")
             .popover(isPresented: $pickerShown, arrowEdge: .top) {
                 if fullPicker {
@@ -1138,5 +1156,90 @@ enum OwnJid {
     static func get(_ core: TappoCore?) -> String? {
         if cached == nil { cached = core?.ownJid() }
         return cached
+    }
+}
+
+// MARK: - Quick reactions
+
+/// The six quick reactions and "+", in one AppKit popover built once and
+/// reused: no SwiftUI view is made while it opens, so it opens smoothly.
+@MainActor
+final class QuickReactions: NSObject, NSPopoverDelegate {
+    static let shared = QuickReactions()
+
+    private let popover = NSPopover()
+    private var buttons: [NSButton] = []
+    private var pick: ((String) -> Void)?
+    private var more: (() -> Void)?
+    private var closed: (() -> Void)?
+
+    private override init() {
+        super.init()
+        let stack = NSStackView()
+        stack.orientation = .horizontal
+        stack.spacing = 4
+        stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        for emoji in MessageBubble.quickReactions {
+            let button = NSButton(title: emoji, target: self, action: #selector(tapped(_:)))
+            button.isBordered = false
+            button.font = .systemFont(ofSize: 22)
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 17
+            button.widthAnchor.constraint(equalToConstant: 34).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            stack.addArrangedSubview(button)
+            buttons.append(button)
+        }
+        let plus = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "Altre emoji")!,
+                            target: self, action: #selector(tappedMore))
+        plus.isBordered = false
+        plus.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
+        plus.contentTintColor = .secondaryLabelColor
+        plus.wantsLayer = true
+        plus.layer?.cornerRadius = 16
+        plus.layer?.backgroundColor = NSColor.secondaryLabelColor.withAlphaComponent(0.18).cgColor
+        plus.toolTip = "Altre emoji"
+        plus.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        plus.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        stack.addArrangedSubview(plus)
+        let controller = NSViewController()
+        controller.view = stack
+        stack.layoutSubtreeIfNeeded()
+        popover.contentViewController = controller
+        popover.contentSize = stack.fittingSize
+        popover.behavior = .transient
+        popover.delegate = self
+    }
+
+    func show(for message: ChatMessage, relativeTo rect: NSRect, of view: NSView,
+              pick: @escaping (String) -> Void, more: @escaping () -> Void, closed: @escaping () -> Void) {
+        if popover.isShown { popover.close() }
+        self.pick = pick
+        self.more = more
+        self.closed = closed
+        for button in buttons {
+            button.layer?.backgroundColor = button.title == message.myReaction
+                ? NSColor.secondaryLabelColor.withAlphaComponent(0.3).cgColor : nil
+        }
+        // Above the button, as before (SwiftUI's views are flipped).
+        popover.show(relativeTo: rect, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)
+    }
+
+    @objc private func tapped(_ sender: NSButton) {
+        let action = pick
+        popover.close()
+        action?(sender.title)
+    }
+
+    @objc private func tappedMore() {
+        let action = more
+        popover.close()
+        action?()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        let action = closed
+        pick = nil; more = nil; closed = nil
+        action?()
     }
 }

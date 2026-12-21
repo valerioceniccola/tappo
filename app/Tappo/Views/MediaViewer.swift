@@ -97,6 +97,8 @@ struct MediaViewer: View {
         .onDisappear { player?.pause() }
     }
 
+    private var backingScale: CGFloat { NSApp.keyWindow?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
     @ViewBuilder
     private var content: some View {
         if isVideo, let player {
@@ -107,6 +109,9 @@ struct MediaViewer: View {
             Image(nsImage: image)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
+                // Fits the screen but never beyond its own size (one image
+                // pixel per screen pixel): small photos stay sharp, not blown up.
+                .frame(maxWidth: image.size.width / backingScale, maxHeight: image.size.height / backingScale)
                 .scaleEffect(scale)
                 .offset(offset)
                 .gesture(MagnifyGesture()
