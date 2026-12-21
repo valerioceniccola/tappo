@@ -18,6 +18,8 @@ struct MessageBubble: View {
     @State private var fullPicker = false
     @State private var reactionsAnchor = PopoverAnchor.Box()
     @State private var bubbleAnchor = PopoverAnchor.Box()
+    @State private var reactAnchor = PopoverAnchor.Box()
+    @State private var quickOpen = false
 
     static let quickReactions = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
@@ -83,7 +85,7 @@ struct MessageBubble: View {
         // One bubble at a time: scrolling moves bubbles under a still mouse
         // and they never hear that it left.
         .onReceive(NotificationCenter.default.publisher(for: .bubbleHover)) { note in
-            if hovering, note.object as? String != message.id, !pickerShown { hovering = false }
+            if hovering, note.object as? String != message.id, !pickerShown, !quickOpen { hovering = false }
         }
         .contextMenu { menuItems }
         // A right click on a photo in the bubble gets these too.
@@ -102,7 +104,7 @@ struct MessageBubble: View {
     private var hoverActions: some View {
         ZStack {
             Color.clear.frame(width: 88, height: 1)
-            if (hovering || pickerShown || previewHover) && !message.deleted {
+            if (hovering || pickerShown || quickOpen || previewHover) && !message.deleted {
                 // React, then reply: forward is in the right-click menu.
                 HStack(spacing: 4) { reactButton; replyButton }
                 .transition(.opacity)
@@ -135,11 +137,18 @@ struct MessageBubble: View {
 
     private var reactButton: some View {
         Button {
-            pickerShown = true
+            guard let anchor = reactAnchor.view else { pickerShown = true; return }
+            quickOpen = true
+            QuickReactions.shared.show(for: message, relativeTo: anchor.bounds, of: anchor, pick: { emoji in
+                model.react(to: message, with: emoji)
+            }, more: {
+                if let view = bubbleAnchor.view { ReactionPicker.show(for: message, model: model, from: view) }
+            }, closed: { quickOpen = false })
         } label: {
             roundIcon("face.smiling")
         }
             .buttonStyle(.plain)
+            .background(PopoverAnchor(box: reactAnchor))
             .help("Reagisci")
             .accessibilityLabel("Reagisci")
             .popover(isPresented: $pickerShown, arrowEdge: .top) {
@@ -588,6 +597,7 @@ enum ReactionPicker {
             model.react(to: message, with: emoji)
             popover?.close()
         })
+        popover.animates = false
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
     }
 }

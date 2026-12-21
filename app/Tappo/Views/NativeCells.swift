@@ -1180,9 +1180,12 @@ final class QuickReactions: NSObject, NSPopoverDelegate {
         stack.spacing = 4
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         for emoji in MessageBubble.quickReactions {
-            let button = NSButton(title: emoji, target: self, action: #selector(tapped(_:)))
+            // An image, not a title: the popover's vibrancy would wash a
+            // label's colours out; an image keeps the emoji's own.
+            let button = NSButton(image: Self.render(emoji), target: self, action: #selector(tapped(_:)))
+            button.title = emoji
+            button.imagePosition = .imageOnly
             button.isBordered = false
-            button.font = .systemFont(ofSize: 22)
             button.wantsLayer = true
             button.layer?.cornerRadius = 17
             button.widthAnchor.constraint(equalToConstant: 34).isActive = true
@@ -1217,6 +1220,15 @@ final class QuickReactions: NSObject, NSPopoverDelegate {
     }
 
     private var stack: NSStackView?
+
+    private static func render(_ emoji: String) -> NSImage {
+        let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 22)])
+        let size = text.size()
+        return NSImage(size: NSSize(width: ceil(size.width), height: ceil(size.height)), flipped: false) { rect in
+            text.draw(in: rect)
+            return true
+        }
+    }
 
     func show(for message: ChatMessage, relativeTo rect: NSRect, of view: NSView,
               pick: @escaping (String) -> Void, more: @escaping () -> Void, closed: @escaping () -> Void) {
@@ -1275,7 +1287,7 @@ enum StallProbe {
     static func start(_ name: String) { t0 = CFAbsoluteTimeGetCurrent() }
     static func watch(_ name: String, for seconds: Double) {
         let begin = t0
-        NSLog("[stall] %@ shown after %d ms", name, Int((CFAbsoluteTimeGetCurrent() - begin) * 1000))
+        let shownMs = Int((CFAbsoluteTimeGetCurrent() - begin) * 1000)
         var last = CFAbsoluteTimeGetCurrent()
         var gaps: [String] = []
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, activity in
@@ -1288,7 +1300,11 @@ enum StallProbe {
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
             CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-            NSLog("[stall] %@ busy turns (start ms + busy ms): %@", name, gaps.joined(separator: ", "))
+            let line = "\(Date()) \(name) shown \(shownMs) ms, busy turns (start+busy ms): \(gaps.joined(separator: ", "))\n"
+            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tappo-stall.log")
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close()
+            } else { try? Data(line.utf8).write(to: url) }
         }
     }
 }
