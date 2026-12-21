@@ -176,7 +176,6 @@ struct ConversationView: View {
         }
         .onAppear {
             loadExtras()
-            if messages.count < 15 { askPhone() }
             if model.openedUnread.chatId == chatId { unseen = model.openedUnread.count }
             composerFocused = true
         }
@@ -205,7 +204,6 @@ struct ConversationView: View {
             if !query.isEmpty { query = "" }
             if !hits.isEmpty { hits = [] }
             loadExtras()
-            if first.count < 15 { askPhone() }
             if !composerFocused && !ChatTable.browsingByKeys { composerFocused = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .chatReselected)) { note in
@@ -547,8 +545,10 @@ struct ConversationView: View {
         let page = (try? model.core?.messages(chatId: chatId, beforeTimestamp: oldest.timestamp, limit: pageSize)) ?? []
         if page.count < Int(pageSize) {
             hasOlder = false
-            // Nothing older here: the phone may still have it.
-            askPhone()
+            // Never ask the phone by itself: with WhatsApp closed on the
+            // iPhone such a request stalls, and the phone then nags
+            // ("sync interrupted, open WhatsApp to resume"). Only the
+            // "Chiedi al telefono" button asks.
         }
         // Messages sharing the boundary second may come back again.
         let known = Set(messages.map(\.id))

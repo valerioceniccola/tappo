@@ -1326,7 +1326,12 @@ impl Inner {
                                 log("app state replayed");
                                 me.listener.on_chats_changed();
                             }
-                            Ok(_) => log("app state replay: some collections still stale"),
+                            // Not again at every reconnection: a stale
+                            // collection asks the phone for keys each time.
+                            Ok(_) => {
+                                let _ = me.store.lock().unwrap().set_flag("appstate_replayed_v1");
+                                log("app state replay: some collections still stale");
+                            }
                             Err(e) => log(&format!("app state replay: {e}")),
                         }
                     });
