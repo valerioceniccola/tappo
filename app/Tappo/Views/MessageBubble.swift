@@ -636,7 +636,6 @@ enum ReactionPicker {
             model.react(to: message, with: emoji)
             popover?.close()
         })
-        popover.animates = false
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
     }
 }

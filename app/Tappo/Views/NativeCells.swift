@@ -1211,9 +1211,6 @@ final class QuickReactions: NSObject, NSPopoverDelegate {
         popover.contentViewController = controller
         popover.contentSize = stack.fittingSize
         popover.behavior = .transient
-        // The system's grow animation stutters over this window: appear at
-        // once, and fade the content in on the render server instead.
-        popover.animates = false
         popover.delegate = self
         stack.wantsLayer = true
         self.stack = stack
@@ -1232,9 +1229,6 @@ final class QuickReactions: NSObject, NSPopoverDelegate {
 
     func show(for message: ChatMessage, relativeTo rect: NSRect, of view: NSView,
               pick: @escaping (String) -> Void, more: @escaping () -> Void, closed: @escaping () -> Void) {
-        #if DEBUG
-        StallProbe.start("quickreact")
-        #endif
         if popover.isShown { popover.close() }
         self.pick = pick
         self.more = more
@@ -1245,17 +1239,6 @@ final class QuickReactions: NSObject, NSPopoverDelegate {
         }
         // Above the button, as before (SwiftUI's views are flipped).
         popover.show(relativeTo: rect, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)
-        #if DEBUG
-        StallProbe.watch("quickreact", for: 0.6)
-        #endif
-        if let window = popover.contentViewController?.view.window {
-            window.alphaValue = 0
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.12
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                window.animator().alphaValue = 1
-            }
-        }
     }
 
     @objc private func tapped(_ sender: NSButton) {
@@ -1277,35 +1260,3 @@ final class QuickReactions: NSObject, NSPopoverDelegate {
     }
 }
 
-#if DEBUG
-/// Logs, to the unified log, how long the main thread was busy from `start`
-/// and every gap between two turns of the main loop longer than a frame,
-/// for a while after: `log show --predicate 'eventMessage CONTAINS "[stall]"'`.
-@MainActor
-enum StallProbe {
-    private static var t0: CFAbsoluteTime = 0
-    static func start(_ name: String) { t0 = CFAbsoluteTimeGetCurrent() }
-    static func watch(_ name: String, for seconds: Double) {
-        let begin = t0
-        let shownMs = Int((CFAbsoluteTimeGetCurrent() - begin) * 1000)
-        var last = CFAbsoluteTimeGetCurrent()
-        var gaps: [String] = []
-        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, activity in
-            let now = CFAbsoluteTimeGetCurrent()
-            if activity == .beforeWaiting {
-                let busy = (now - last) * 1000
-                if busy > 12 { gaps.append("\(Int((last - begin) * 1000))+\(Int(busy))") }
-            } else { last = now }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-            CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-            let line = "\(Date()) \(name) shown \(shownMs) ms, busy turns (start+busy ms): \(gaps.joined(separator: ", "))\n"
-            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tappo-stall.log")
-            if let handle = try? FileHandle(forWritingTo: url) {
-                handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close()
-            } else { try? Data(line.utf8).write(to: url) }
-        }
-    }
-}
-#endif

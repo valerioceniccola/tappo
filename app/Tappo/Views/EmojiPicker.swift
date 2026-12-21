@@ -206,7 +206,6 @@ enum WhoReacted {
             let p = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             anchor = NSRect(x: p.x - 2, y: p.y - 2, width: 4, height: 4)
         }
-        popover.animates = false
         popover.show(relativeTo: anchor, of: view, preferredEdge: .maxY)
     }
 }
