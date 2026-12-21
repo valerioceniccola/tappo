@@ -30,7 +30,9 @@ targets:
         script: |
           dest="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
           mkdir -p "$dest"
-          # Public builds (TAPPO_PUBLIC=1) never carry them.
+          # Tappo's own icon (app/Icon, drawn by make-icon.swift) by default;
+          # public builds (TAPPO_PUBLIC=1) never carry the local files.
+          cp "${PROJECT_DIR}/Icon/AppIcon.icns" "$dest/AppIcon.icns"
           if [ "${TAPPO_PUBLIC}" = "1" ]; then exit 0; fi
           for f in AppIcon.icns ChatPattern.png; do
             if [ -f "${PROJECT_DIR}/LocalAssets/$f" ]; then cp "${PROJECT_DIR}/LocalAssets/$f" "$dest/"; fi

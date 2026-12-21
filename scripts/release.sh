@@ -31,7 +31,7 @@ xcodebuild -project app/Tappo.xcodeproj -scheme Tappo -configuration Release \
   CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS="--timestamp" build
 
 APP=build/release/Build/Products/Release/Tappo.app
-if [ -e "$APP/Contents/Resources/AppIcon.icns" ] || [ -e "$APP/Contents/Resources/ChatPattern.png" ]; then
+if ! cmp -s "$APP/Contents/Resources/AppIcon.icns" app/Icon/AppIcon.icns || [ -e "$APP/Contents/Resources/ChatPattern.png" ]; then
   echo "Local assets in a public build: stop." >&2; exit 1
 fi
 # Sparkle's helpers come signed by Sparkle: sign them again with ours, inside
