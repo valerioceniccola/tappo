@@ -548,9 +548,9 @@ final class AppModel {
     }
 
     /// Our own typing, sent at most every few seconds and stopped after a pause.
-    private var typingChat: String?
-    private var typingSentAt = Date.distantPast
-    private var typingStop: DispatchWorkItem?
+    @ObservationIgnored private var typingChat: String?
+    @ObservationIgnored private var typingSentAt = Date.distantPast
+    @ObservationIgnored private var typingStop: DispatchWorkItem?
 
     func privacyChanged() {
         updateOnline(NSApp.isActive)

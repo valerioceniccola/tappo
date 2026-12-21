@@ -26,7 +26,10 @@ struct ConversationView: View {
     @State private var hasOlder = true
     /// At the first message this Mac has: offer to ask the phone for more.
     @State private var atTop = false
-    @State private var draft = ""
+    /// The text being written, in a box: the chat view only hands it to the
+    /// composer and reads it when sending, so a keystroke redraws the
+    /// composer alone, never the message list around it.
+    @State private var draftBox = DraftBox()
     @FocusState private var composerFocused: Bool
 
     private let pageSize: UInt32 = 60
@@ -198,7 +201,7 @@ struct ConversationView: View {
             if atTop { atTop = false }
             if showingInfo { showingInfo = false }
             if phoneGaveUp { phoneGaveUp = false }
-            if !draft.isEmpty { draft = "" }
+            if !draftBox.text.isEmpty { draftBox.text = "" }
             if model.replyingTo != nil { model.replyingTo = nil }
             if pinIndex != 0 { pinIndex = 0 }
             if !attachments.isEmpty { attachments = [] }
@@ -351,8 +354,9 @@ struct ConversationView: View {
                 unseen += 1
             }
 
-            ComposerView(draft: $draft, attachments: $attachments, focused: $composerFocused,
+            ComposerView(draft: $draftBox.text, attachments: $attachments, focused: $composerFocused,
                          onVoice: { model.send(voice: $0, in: chatId) }) {
+                let draft = draftBox.text
                 if let editing = model.editing {
                     model.edit(editing, to: draft)
                 } else if !attachments.isEmpty {
@@ -361,7 +365,7 @@ struct ConversationView: View {
                 } else {
                     model.send(draft, in: chatId)
                 }
-                draft = ""
+                draftBox.text = ""
             }
         }
     }
@@ -381,7 +385,7 @@ struct ConversationView: View {
             if let editing = model.editing, editing.chatId == chatId {
                 attachments = []
                 model.replyingTo = nil
-                draft = editing.text ?? ""
+                draftBox.text = editing.text ?? ""
                 composerFocused = true
             }
         }
@@ -586,6 +590,11 @@ struct ConversationView: View {
         if messages.count > maxLoaded * 2 { messages.removeLast(messages.count - maxLoaded * 2) }
     }
 
+}
+
+@Observable
+final class DraftBox {
+    var text = ""
 }
 
 struct ComposerView: View {
