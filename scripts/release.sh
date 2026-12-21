@@ -10,7 +10,9 @@
 # Once, beforehand:
 #   xcrun notarytool store-credentials tappo-notary --apple-id <id> --team-id <team>
 # The Sparkle private key stays in the login Keychain (account "tappo").
-# Public builds never include app/LocalAssets (TAPPO_PUBLIC=1).
+# Releases are built on Valerio's Mac and carry app/LocalAssets (the icon and
+# the chat background, never in git) when it is there, as his own copy does;
+# TAPPO_PUBLIC=1 here builds with Tappo's own icon instead. CI never has them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,12 +29,16 @@ DIST="dist/$VERSION"
 (cd app && xcodegen generate)
 xcodebuild -project app/Tappo.xcodeproj -scheme Tappo -configuration Release \
   -derivedDataPath build/release ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
-  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" TAPPO_PUBLIC=1 \
+  MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" TAPPO_PUBLIC="${TAPPO_PUBLIC:-0}" \
   CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO OTHER_CODE_SIGN_FLAGS="--timestamp" build
 
 APP=build/release/Build/Products/Release/Tappo.app
-if ! cmp -s "$APP/Contents/Resources/AppIcon.icns" app/Icon/AppIcon.icns || [ -e "$APP/Contents/Resources/ChatPattern.png" ]; then
-  echo "Local assets in a public build: stop." >&2; exit 1
+# The icon must be the one meant for this build: the local one when there
+# is one (and TAPPO_PUBLIC is not set), else Tappo's own.
+ICON=app/Icon/AppIcon.icns
+if [ "${TAPPO_PUBLIC:-0}" != "1" ] && [ -f app/LocalAssets/AppIcon.icns ]; then ICON=app/LocalAssets/AppIcon.icns; fi
+if ! cmp -s "$APP/Contents/Resources/AppIcon.icns" "$ICON"; then
+  echo "The app's icon is not $ICON: stop." >&2; exit 1
 fi
 # Sparkle's helpers come signed by Sparkle: sign them again with ours, inside
 # out, as Sparkle's docs say, then the app with its entitlements.
