@@ -1,67 +1,63 @@
 import AppKit
 import CoreGraphics
 
-// Tappo's own icon: a bottle cap (a "tappo") seen from above, white on a
-// green squircle, with a small speech-bubble tail. Drawn from code: no
-// third-party artwork.
-let size: CGFloat = 1024
+// Tappo's own icon: two speech bubbles, white on a green squircle.
+// Drawn from code: no third-party artwork. Coordinates are on a 2048
+// canvas with y from the top; the output is 1024 × 1024.
+// Usage: swiftc -O make-icon.swift -o make-icon && ./make-icon AppIcon-1024.png
+let canvas: CGFloat = 2048, out = 1024
 let cs = CGColorSpace(name: CGColorSpace.sRGB)!
-let ctx = CGContext(data: nil, width: Int(size), height: Int(size), bitsPerComponent: 8, bytesPerRow: 0,
+let ctx = CGContext(data: nil, width: out, height: out, bitsPerComponent: 8, bytesPerRow: 0,
                     space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+ctx.scaleBy(x: CGFloat(out) / canvas, y: CGFloat(out) / canvas)
+ctx.translateBy(x: 0, y: canvas); ctx.scaleBy(x: 1, y: -1)   // y down
 
-// macOS icon grid: the shape is 824 pt inside 1024, centred.
-let inset: CGFloat = 100
-let rect = CGRect(x: inset, y: inset, width: size - 2 * inset, height: size - 2 * inset)
-let squircle = CGPath(roundedRect: rect, cornerWidth: 185, cornerHeight: 185, transform: nil)
+func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 255) -> CGColor {
+    CGColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: a / 255)
+}
 
-// Soft shadow under the shape.
+// Squircle with its shadow (24 px lower, as y grows down).
+let square = CGRect(x: 200, y: 200, width: 1648, height: 1648)
+let squircle = CGPath(roundedRect: square, cornerWidth: 371, cornerHeight: 371, transform: nil)
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 28, color: CGColor(gray: 0, alpha: 0.35))
-ctx.addPath(squircle); ctx.setFillColor(CGColor(red: 0.1, green: 0.55, blue: 0.35, alpha: 1)); ctx.fillPath()
+ctx.setShadow(offset: CGSize(width: 0, height: -24), blur: 30, color: rgb(0, 0, 0, 110))
+ctx.addPath(squircle); ctx.setFillColor(rgb(37, 201, 94)); ctx.fillPath()
 ctx.restoreGState()
-
-// Green gradient.
 ctx.saveGState()
 ctx.addPath(squircle); ctx.clip()
-let gradient = CGGradient(colorsSpace: cs, colors: [
-    CGColor(red: 0.30, green: 0.85, blue: 0.52, alpha: 1),
-    CGColor(red: 0.07, green: 0.55, blue: 0.40, alpha: 1)] as CFArray, locations: [0, 1])!
-ctx.drawLinearGradient(gradient, start: CGPoint(x: size / 2, y: rect.maxY), end: CGPoint(x: size / 2, y: rect.minY), options: [])
+let gradient = CGGradient(colorsSpace: cs, colors: [rgb(96, 236, 124), rgb(37, 201, 94)] as CFArray, locations: [0, 1])!
+ctx.drawLinearGradient(gradient, start: CGPoint(x: 1024, y: square.minY), end: CGPoint(x: 1024, y: square.maxY), options: [])
 ctx.restoreGState()
 
-// The cap: a crown with 21 rounded teeth.
-let center = CGPoint(x: size / 2, y: size / 2 + 20)
-let teeth = 21
-let outer: CGFloat = 270, inner: CGFloat = 245
-let cap = CGMutablePath()
-let steps = teeth * 24
-for i in 0...steps {
-    let a = CGFloat(i) / CGFloat(steps) * 2 * .pi
-    let wave = (cos(a * CGFloat(teeth)) + 1) / 2
-    let r = inner + (outer - inner) * pow(wave, 0.6)
-    let p = CGPoint(x: center.x + r * cos(a), y: center.y + r * sin(a))
-    if i == 0 { cap.move(to: p) } else { cap.addLine(to: p) }
+/// A bubble: a rounded rect and its tail, filled as one shape.
+func bubble(_ rect: CGRect, tail: [CGPoint], color: CGColor) {
+    // Filled one by one inside a transparency layer: as one path their
+    // opposite windings would cancel where they overlap, and a translucent
+    // colour would show the seam twice as dark.
+    ctx.saveGState()
+    ctx.setAlpha(color.alpha)
+    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+    ctx.setFillColor(color.copy(alpha: 1)!)
+    ctx.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height * 0.45, cornerHeight: rect.height * 0.45, transform: nil))
+    ctx.fillPath()
+    ctx.addLines(between: tail); ctx.closePath(); ctx.fillPath(using: .evenOdd)
+    ctx.endTransparencyLayer()
+    ctx.restoreGState()
 }
-cap.closeSubpath()
 
-// Speech-bubble tail at the lower left of the cap.
-let tail = CGMutablePath()
-tail.move(to: CGPoint(x: center.x - 150, y: center.y - 170))
-tail.addQuadCurve(to: CGPoint(x: center.x - 255, y: center.y - 300), control: CGPoint(x: center.x - 190, y: center.y - 270))
-tail.addQuadCurve(to: CGPoint(x: center.x - 30, y: center.y - 235), control: CGPoint(x: center.x - 150, y: center.y - 290))
-tail.closeSubpath()
+// Behind: translucent, tail at the left.
+let back = CGRect(x: 430, y: 520, width: 890, height: 600)
+let (x0, by1) = (back.minX, back.maxY)
+bubble(back, tail: [CGPoint(x: x0 + 170, y: by1 - 230), CGPoint(x: x0 + 360, y: by1 - 2),
+                    CGPoint(x: x0 + 30, y: by1 + 120), CGPoint(x: x0 + 110, y: by1 - 40)],
+       color: rgb(255, 255, 255, 110))
 
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 18, color: CGColor(gray: 0, alpha: 0.25))
-ctx.setFillColor(CGColor(gray: 1, alpha: 1))
-ctx.addPath(cap); ctx.addPath(tail); ctx.fillPath()
-ctx.restoreGState()
+// In front: solid white, tail at the right.
+let front = CGRect(x: 760, y: 920, width: 880, height: 580)
+let (x1, fy1) = (front.maxX, front.maxY)
+bubble(front, tail: [CGPoint(x: x1 - 170, y: fy1 - 230), CGPoint(x: x1 - 360, y: fy1 - 2),
+                     CGPoint(x: x1 - 30, y: fy1 + 120), CGPoint(x: x1 - 110, y: fy1 - 40)],
+       color: rgb(255, 255, 255))
 
-// The cap's top: a slightly darker ring and a flat face.
-ctx.setStrokeColor(CGColor(red: 0.82, green: 0.90, blue: 0.86, alpha: 1))
-ctx.setLineWidth(10)
-ctx.addEllipse(in: CGRect(x: center.x - 190, y: center.y - 190, width: 380, height: 380)); ctx.strokePath()
-
-let image = ctx.makeImage()!
-let rep = NSBitmapImageRep(cgImage: image)
+let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
