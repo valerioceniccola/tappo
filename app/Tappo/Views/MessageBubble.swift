@@ -190,7 +190,46 @@ struct MessageBubble: View {
             .onChange(of: pickerShown) { if !pickerShown { fullPicker = false } }
     }
 
+    /// A photo, video, GIF or sticker with nothing else: shown on its own,
+    /// without a bubble, as WhatsApp and Telegram do.
+    private var bareMedia: Bool {
+        guard message.media != nil, !message.deleted, message.extra?.viewOnce != true else { return false }
+        return [.image, .video, .sticker].contains(message.kind)
+            && (message.text ?? "").isEmpty && message.replyPreview == nil
+            && message.linkPreview == nil && message.forwarded == 0
+    }
+
+    @ViewBuilder
     private var bubble: some View {
+        if bareMedia, let info = message.media { bare(info) } else { boxed }
+    }
+
+    private func bare(_ info: MediaInfo) -> some View {
+        VStack(alignment: message.fromMe ? .trailing : .leading, spacing: 4) {
+            if isGroup && showSender && !message.fromMe {
+                Text(senderLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Palette.tint(for: message.senderId))
+                    .padding(.leading, 4)
+            }
+            VisualMediaView(message: message, info: info, cornerRadius: 14)
+                .overlay {
+                    if message.kind != .sticker {
+                        RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.1), lineWidth: 0.5)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    meta
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.black.opacity(0.45), in: Capsule())
+                        .environment(\.colorScheme, .dark)
+                        .padding(6)
+                }
+            if hasReactions { chips }
+        }
+    }
+
+    private var boxed: some View {
         BubbleStack(spacing: 4, key: "\(message.id)|\(message.text?.count ?? 0)|\(message.edited)|\(message.reactions)|\(message.media?.cachedPath != nil)|\(textSize)") {
             if isGroup && showSender && !message.fromMe {
                 Text(senderLabel)

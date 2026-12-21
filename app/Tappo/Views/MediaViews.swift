@@ -154,6 +154,8 @@ struct VisualMediaView: View {
     let info: MediaInfo
     /// A square tile in an album instead of the media's own proportions.
     var tile: CGSize? = nil
+    /// Rounder when the media stands alone, without a bubble around it.
+    var cornerRadius: CGFloat = 8
 
     @StateObject private var fetcher = MediaFetcher()
     @State private var image: NSImage?
@@ -185,7 +187,7 @@ struct VisualMediaView: View {
             overlay
         }
         .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: isSticker ? 0 : 8))
+        .clipShape(RoundedRectangle(cornerRadius: isSticker ? 0 : cornerRadius))
         .contentShape(Rectangle())
         .onTapGesture { open() }
         .task(id: message.id) { await loadInline() }
