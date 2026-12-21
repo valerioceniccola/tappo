@@ -351,6 +351,7 @@ impl TappoCore {
         let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
         let oldest = self.inner.store.lock().unwrap().oldest_message(&chat_id)?;
         let (id, from_me, ts) = oldest.unwrap_or((String::new(), false, now()));
+        log("history requested from the phone");
         self.rt.spawn(async move {
             // Right after launch the connection may not be up yet: retry a bit.
             for attempt in 0..8 {
@@ -1306,6 +1307,7 @@ impl Inner {
             }
             Event::PairSuccess(_) => self.listener.on_connection_state(ConnectionState::Connecting),
             Event::Connected(_) => {
+                log("connected");
                 if let Some(own) = client.pn() {
                     let _ = self.store.lock().unwrap().set_own_jid(&own.to_non_ad_string());
                 }
@@ -1337,7 +1339,10 @@ impl Inner {
                     });
                 }
             }
-            Event::Disconnected(_) => self.listener.on_connection_state(ConnectionState::Disconnected),
+            Event::Disconnected(_) => {
+                log("disconnected");
+                self.listener.on_connection_state(ConnectionState::Disconnected)
+            }
             Event::LoggedOut(_) => {
                 self.client.lock().unwrap().take();
                 self.wipe();
@@ -1645,6 +1650,7 @@ impl Inner {
             }
             let _ = store.commit();
         }
+        log(&format!("history sync chunk: {} chats, progress {:?}", touched.len(), sync.progress()));
         if let Some(p) = sync.progress() {
             self.listener.on_sync_progress(p.min(100));
         }
@@ -1880,8 +1886,35 @@ fn to_chat_message(m: NewMessage) -> ChatMessage {
     }
 }
 
+/// To stderr and to ~/Library/Logs/Tappo/core.log, which rolls over to
+/// core.1.log past 2 MB. Long digit runs (phone numbers inside ids) are
+/// masked; messages' texts are never logged.
 fn log(msg: &str) {
     eprintln!("[tappo-core] {msg}");
+    use std::io::Write;
+    use std::sync::Mutex;
+    static LOCK: Mutex<()> = Mutex::new(());
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let dir = PathBuf::from(home).join("Library/Logs/Tappo");
+    let _guard = LOCK.lock();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("core.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 2_000_000).unwrap_or(false) {
+        let _ = std::fs::rename(&path, dir.join("core.1.log"));
+    }
+    let mut masked = String::with_capacity(msg.len());
+    let mut digits = String::new();
+    for c in msg.chars().chain(std::iter::once(' ')) {
+        if c.is_ascii_digit() { digits.push(c); continue; }
+        if digits.len() >= 6 { masked.push_str(&"•".repeat(4)); masked.push_str(&digits[digits.len() - 2..]); } else { masked.push_str(&digits); }
+        digits.clear();
+        masked.push(c);
+    }
+    masked.pop();
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{secs} {masked}");
+    }
 }
 
 impl TappoCore {

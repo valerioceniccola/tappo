@@ -24,6 +24,8 @@ struct ConversationView: View {
         }
     }
     @State private var hasOlder = true
+    /// At the first message this Mac has: offer to ask the phone for more.
+    @State private var atTop = false
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
 
@@ -193,6 +195,7 @@ struct ConversationView: View {
             let opened = model.openedUnread.chatId == chatId ? model.openedUnread.count : 0
             if unseen != opened { unseen = opened }
             if askedPhone { askedPhone = false }
+            if atTop { atTop = false }
             if showingInfo { showingInfo = false }
             if phoneGaveUp { phoneGaveUp = false }
             if !draft.isEmpty { draft = "" }
@@ -266,8 +269,8 @@ struct ConversationView: View {
                 isGroup: chat?.isGroup ?? chatId.hasSuffix("@g.us"),
                 model: model,
                 onReply: { message in model.replyingTo = message; composerFocused = true },
-                onNearTop: { if hasOlder { loadOlder() } },
-                onBottomChange: { bottom in atBottom = bottom; if bottom { unseen = 0 } },
+                onNearTop: { if hasOlder { loadOlder() } else if !messages.isEmpty { atTop = true } },
+                onBottomChange: { bottom in atBottom = bottom; if bottom { unseen = 0; atTop = false } },
                 scrollToBottomRequest: scrollRequest,
                 pinnedIds: Set(pinned.map(\.messageId)),
                 revealRequest: reveal,
@@ -276,6 +279,31 @@ struct ConversationView: View {
                 topInset: geo.safeAreaInsets.top
             )
             .ignoresSafeArea(edges: .top)
+            .overlay(alignment: .top) {
+                // Only on a click: a request the phone can't answer (WhatsApp
+                // closed on it) leaves its sync hanging, and it nags.
+                if atTop && !messages.isEmpty {
+                    Button {
+                        askedPhone = false
+                        askPhone()
+                    } label: {
+                        Group {
+                            if askedPhone && !phoneGaveUp {
+                                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Chiedo al telefono…") }
+                            } else {
+                                Label("Carica messaggi più vecchi dal telefono", systemImage: "arrow.down.circle")
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.regularMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 8)
+                    .transition(.opacity)
+                }
+            }
             }
             }
             .overlay {
