@@ -1599,7 +1599,8 @@ impl Inner {
                 // We read it on the phone: clear the badge here too.
                 let store = self.store.lock().unwrap();
                 let chat_id = store.canonical(&r.source.chat.to_non_ad_string());
-                let _ = store.mark_read(&chat_id);
+                let _ = store.read_elsewhere(&chat_id, r.timestamp.as_secs());
+                log(&format!("read on another device{}", if r.offline { " (offline queue)" } else { "" }));
                 drop(store);
                 self.listener.on_chats_changed();
                 return;

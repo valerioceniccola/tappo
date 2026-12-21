@@ -254,7 +254,33 @@ impl Store {
                  ALTER TABLE chats ADD COLUMN sub_kind INTEGER NOT NULL DEFAULT 0;",
             )?;
         }
+        // When the chat was last read on another device of ours: messages up
+        // to then arrive already read (a reconnection often delivers the
+        // phone's read receipt before the messages it covers).
+        let has_read_until: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('chats') WHERE name = 'read_until'")?
+            .exists([])?;
+        if !has_read_until {
+            conn.execute_batch("ALTER TABLE chats ADD COLUMN read_until INTEGER NOT NULL DEFAULT 0;")?;
+        }
         Ok(Self { conn })
+    }
+
+    /// The chat was read on another device of ours at `ts` (seconds): clear
+    /// what is older, and keep counting only what came after.
+    pub fn read_elsewhere(&self, chat_id: &str, ts: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO chats (id, is_group, read_until) VALUES (?1, ?3, ?2)
+             ON CONFLICT(id) DO UPDATE SET read_until = MAX(read_until, ?2)",
+            params![chat_id, ts, chat_id.ends_with("@g.us")],
+        )?;
+        self.conn.execute(
+            "UPDATE chats SET unread = (SELECT COUNT(*) FROM messages
+                 WHERE chat_id = ?1 AND from_me = 0 AND kind != ?3 AND ts > chats.read_until)
+             WHERE id = ?1 AND unread > 0",
+            params![chat_id, ts, MessageKind::System as i64],
+        )?;
+        Ok(())
     }
 
     /// Maps a LID address to the phone-number address used as the chat key,
@@ -479,8 +505,8 @@ impl Store {
         )?;
         if count_unread && !m.from_me && m.kind != MessageKind::System {
             self.conn.execute(
-                "UPDATE chats SET unread = unread + 1 WHERE id = ?1",
-                [&m.chat_id],
+                "UPDATE chats SET unread = unread + 1 WHERE id = ?1 AND read_until < ?2",
+                params![m.chat_id, m.timestamp],
             )?;
         }
         if m.from_me {
@@ -1196,6 +1222,30 @@ mod tests {
             status: if from_me { MessageStatus::Sent } else { MessageStatus::Delivered },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn read_on_the_phone_before_the_messages_arrive() {
+        let store = Store::open_in_memory().unwrap();
+        let chat = "393330000000@s.whatsapp.net";
+        let msg = |id: &str, ts: i64| NewMessage {
+            chat_id: chat.into(), id: id.into(), sender_id: chat.into(), timestamp: ts,
+            kind: MessageKind::Text, text: Some("x".into()), ..Default::default()
+        };
+        store.insert_message(&msg("a", 100), true).unwrap();
+        // The phone's receipt (read at 200) comes before two of the messages.
+        store.read_elsewhere(chat, 200).unwrap();
+        store.insert_message(&msg("b", 150), true).unwrap();
+        store.insert_message(&msg("c", 190), true).unwrap();
+        assert_eq!(store.chat(chat, 0).unwrap().unwrap().unread_count, 0);
+        // Something new after the read still counts.
+        store.insert_message(&msg("d", 250), true).unwrap();
+        assert_eq!(store.chat(chat, 0).unwrap().unwrap().unread_count, 1);
+        // A later read clears it, an older receipt changes nothing.
+        store.read_elsewhere(chat, 120).unwrap();
+        assert_eq!(store.chat(chat, 0).unwrap().unwrap().unread_count, 1);
+        store.read_elsewhere(chat, 260).unwrap();
+        assert_eq!(store.chat(chat, 0).unwrap().unwrap().unread_count, 0);
     }
 
     #[test]
