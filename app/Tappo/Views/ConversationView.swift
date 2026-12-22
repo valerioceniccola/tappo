@@ -936,7 +936,7 @@ struct ComposerView: View {
                 .disabled(model.editing != nil)
                 .help("Allega foto, video o documenti")
                 .accessibilityLabel("Allega")
-                TextField(attachments.isEmpty ? "Scrivi un messaggio" : "Aggiungi una didascalia", text: $draft, axis: .vertical)
+                TextField(attachments.isEmpty ? "Scrivi un messaggio…" : "Aggiungi una didascalia", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
                     .focused(focused)
