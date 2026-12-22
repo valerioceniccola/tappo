@@ -96,7 +96,9 @@ struct MessageListView: NSViewRepresentable {
             }
             // The last message ~11 pt over the floating field, as in Telegram:
             // the bar's own 10 pt top margin and the tail's drop are part of it.
-            let bottom = view.bottomInset > 0 ? max(view.bottomInset - 10, 10) : 10
+            // Owner's screenshot: the gap over the field as wide as the one
+            // between two bubbles (~11.5 pt; it was ~8.5).
+            let bottom = view.bottomInset > 0 ? max(view.bottomInset - 7, 10) : 10
             if let pane = panes.last, pane.scroll.contentInsets.bottom != bottom {
                 // Growing bar: the bottom stays the bottom.
                 let wasAtBottom = pane.coordinator.isAtBottom
