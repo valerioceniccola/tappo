@@ -206,7 +206,23 @@ final class AppModel {
         Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { [weak core] _ in
             DispatchQueue.global(qos: .utility).async { core?.evictMediaCache() }
         }
+        notifier.open = { [weak self] id in self?.openFromNotification(id) }
+        notifier.photo = { [weak core] id in core?.avatarPath(chatId: id) }
         notifier.requestPermission()
+    }
+
+    /// A notification was clicked: show its chat, whatever the list shows.
+    private func openFromNotification(_ chatId: String) {
+        if !searchText.isEmpty { searchText = "" }
+        if filter != .all && filter != .archived { filter = .all }
+        selectedChatId = chatId
+    }
+
+    /// The Dock badge: unread chats, not counting muted or archived ones.
+    private func updateBadge(_ list: [ChatSummary]) {
+        let count = list.filter { $0.unreadCount > 0 && !$0.muted && !$0.archived }.count
+        let label = count > 0 ? String(count) : nil
+        if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
     }
 
     #if DEBUG
@@ -325,6 +341,7 @@ final class AppModel {
             list = (try? core.chats(archived: true)) ?? []
         } else {
             list = (try? core.chats(archived: false)) ?? []
+            updateBadge(list)
         }
         messageHits = query.isEmpty || filter == .archived ? [] : ((try? core.searchMessages(query: query)) ?? [])
         switch filter {
