@@ -636,6 +636,41 @@ final class NativeTextCell: NSTableCellView {
 /// The message text. Right-click shows the message's menu, not the text
 /// field's own (a selection still copies with ⌘C).
 private final class BodyField: NSTextField {
+    // The pointing hand over links (web links and tags), the I-beam elsewhere.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .cursorUpdate, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) { updateCursor(event) }
+    override func cursorUpdate(with event: NSEvent) { updateCursor(event) }
+    override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
+
+    private func updateCursor(_ event: NSEvent) {
+        (linkAt(convert(event.locationInWindow, from: nil)) ? NSCursor.pointingHand : NSCursor.iBeam).set()
+    }
+
+    /// Whether a link is under the point, laid out as the cell draws the text.
+    private func linkAt(_ point: NSPoint) -> Bool {
+        let text = attributedStringValue
+        guard text.length > 0, let cell else { return false }
+        let rect = cell.titleRect(forBounds: bounds)
+        let storage = NSTextStorage(attributedString: text)
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: rect.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 2
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        var p = NSPoint(x: point.x - rect.minX, y: point.y - rect.minY)
+        if !isFlipped { p.y = rect.height - (point.y - rect.minY) }
+        var fraction: CGFloat = 0
+        let glyph = layout.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        guard layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(p) else { return false }
+        let index = layout.characterIndexForGlyph(at: glyph)
+        return index < text.length && text.attribute(.link, at: index, effectiveRange: nil) != nil
+    }
+
     /// A click on a tag opens that person's chat instead of a browser.
     // The field editor asks its delegate (this field) by the Objective-C
     // name: without it a tag went to macOS, which tried to open it.
