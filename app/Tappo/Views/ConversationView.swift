@@ -252,11 +252,6 @@ struct ConversationView: View {
     private var stack: some View {
         let chat = model.selectedChat
         return         VStack(spacing: 0) {
-            if searching {
-                SearchBar(query: $query, position: hits.isEmpty ? nil : (hitIndex + 1, hits.count),
-                          onSubmit: runSearch, onOlder: { step(-1) }, onNewer: { step(1) },
-                          onClose: { searching = false; query = ""; hits = [] })
-            }
             ZStack {
             // Under the toolbar and the sidebar's glass too, as in Messages:
             // no band of window background between the sidebar and the chat.
@@ -310,6 +305,18 @@ struct ConversationView: View {
             }
             }
             }
+            // Search floats over the chat in a glass capsule, as in Telegram.
+            .overlay(alignment: .top) {
+                if searching {
+                    SearchBar(query: $query, position: hits.isEmpty ? nil : (hitIndex + 1, hits.count),
+                              onSubmit: runSearch, onOlder: { step(-1) }, onNewer: { step(1) },
+                              onClose: { searching = false; query = ""; hits = [] })
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: searching)
             .overlay {
                 if messages.isEmpty {
                     VStack(spacing: 8) {
@@ -1235,33 +1242,43 @@ private struct SearchBar: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Cerca nella chat", text: $query)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .onSubmit(onSubmit)
-                .onKeyPress(.upArrow) { onOlder(); return .handled }
-                .onKeyPress(.downArrow) { onNewer(); return .handled }
-                .onExitCommand(perform: onClose)
-            if let (index, total) = position {
-                Text("\(index) di \(total)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-            } else if !query.isEmpty {
-                Text("Invio per cercare").font(.caption).foregroundStyle(.tertiary)
+        HStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Cerca", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($focused)
+                    .onSubmit(onSubmit)
+                    .onKeyPress(.upArrow) { onOlder(); return .handled }
+                    .onKeyPress(.downArrow) { onNewer(); return .handled }
+                    .onExitCommand(perform: onClose)
+                if let (index, total) = position {
+                    Text("\(index) di \(total)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                }
             }
-            Button(action: onOlder) { Image(systemName: "chevron.up") }
-                .buttonStyle(.borderless).disabled(position == nil)
-                .accessibilityLabel("Risultato precedente")
-            Button(action: onNewer) { Image(systemName: "chevron.down") }
-                .buttonStyle(.borderless).disabled(position == nil)
-                .accessibilityLabel("Risultato successivo")
-            Button("Fine", action: onClose).buttonStyle(.borderless)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(Capsule().fill(Color.primary.opacity(0.08)))
+            icon("chevron.up", "Risultato precedente", action: onOlder).disabled(position == nil)
+            icon("chevron.down", "Risultato successivo", action: onNewer).disabled(position == nil)
+            icon("xmark", "Chiudi la ricerca", action: onClose)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Palette.incoming)
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(5)
+        .modifier(GlassCapsule())
         .onAppear { focused = true }
+    }
+
+    private func icon(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 30, height: 30)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
