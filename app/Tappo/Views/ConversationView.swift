@@ -39,6 +39,9 @@ struct ConversationView: View {
     @State private var loaded: Bool
     @State private var atBottom = true
     @State private var unseen = 0
+    /// The floating composer's height: the messages keep that much room
+    /// below them, so the last one shows above the bar.
+    @State private var composerHeight: CGFloat = 60
     @State private var showingInfo = false
     @State private var askedPhone = false
     @State private var phoneGaveUp = false
@@ -251,7 +254,7 @@ struct ConversationView: View {
 
     private var stack: some View {
         let chat = model.selectedChat
-        return         VStack(spacing: 0) {
+        return         ZStack(alignment: .bottom) {
             ZStack {
             // Under the toolbar and the sidebar's glass too, as in Messages:
             // no band of window background between the sidebar and the chat.
@@ -275,7 +278,9 @@ struct ConversationView: View {
                 revealRequest: reveal,
                 unreadCount: model.openedUnread.chatId == chatId ? model.openedUnread.count : 0,
                 onJump: { jump(to: $0) },
-                topInset: geo.safeAreaInsets.top
+                topInset: geo.safeAreaInsets.top,
+                // The messages scroll on under the floating bar.
+                bottomInset: composerHeight
             )
             .ignoresSafeArea(edges: .top)
             .overlay(alignment: .top) {
@@ -355,6 +360,7 @@ struct ConversationView: View {
                     }
                     .buttonStyle(.plain)
                     .padding(16)
+                    .padding(.bottom, composerHeight)
                     .accessibilityLabel("Vai in fondo")
                 }
             }
@@ -378,6 +384,7 @@ struct ConversationView: View {
                 draftBox.text = ""
                 draftBox.mentions = []
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
         }
     }
 
@@ -864,9 +871,11 @@ struct ComposerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Divider()
             if !attachments.isEmpty {
                 AttachmentStrip(attachments: $attachments)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
             }
             if let editing = model.editing {
                 HStack(spacing: 8) {
@@ -887,7 +896,10 @@ struct ComposerView: View {
                     .accessibilityLabel("Annulla modifica")
                 }
                 .frame(height: 34)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
+                // Floating over the chat like the bar: a glass card.
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
             } else if let reply = model.replyingTo {
                 HStack(spacing: 8) {
@@ -909,7 +921,10 @@ struct ComposerView: View {
                     .accessibilityLabel("Annulla risposta")
                 }
                 .frame(height: 34)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
+                // Floating over the chat like the bar: a glass card.
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
             }
             if recorder.isRecording {
@@ -1115,7 +1130,7 @@ struct ComposerView: View {
             .padding(.vertical, 10)
             }
         }
-        .background(.bar.opacity(0.7))
+        // No band: the glass floats over the chat, which runs on under it.
     }
 
     /// The bar's buttons and the field's one-line height.

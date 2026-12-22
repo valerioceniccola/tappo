@@ -29,6 +29,8 @@ struct MessageListView: NSViewRepresentable {
     var onJump: (String) -> Void = { _ in }
     /// Height of the toolbar the list runs under.
     var topInset: CGFloat = 0
+    /// Room under the last message for the composer floating over the list.
+    var bottomInset: CGFloat = 0
 
     func makeCoordinator() -> Panes { Panes() }
     typealias Coordinator = Panes
@@ -91,6 +93,13 @@ struct MessageListView: NSViewRepresentable {
             if let scroll = panes.last?.scroll, scroll.contentInsets.top != 10 + view.topInset {
                 scroll.contentInsets.top = 10 + view.topInset
                 scroll.scrollerInsets.top = view.topInset
+            }
+            if let pane = panes.last, pane.scroll.contentInsets.bottom != 10 + view.bottomInset {
+                // Growing bar: the bottom stays the bottom.
+                let wasAtBottom = pane.coordinator.isAtBottom
+                pane.scroll.contentInsets.bottom = 10 + view.bottomInset
+                pane.scroll.scrollerInsets.bottom = view.bottomInset
+                if wasAtBottom { pane.coordinator.stickToBottom() }
             }
             panes.last?.coordinator.update(view)
         }
@@ -167,6 +176,8 @@ struct MessageListView: NSViewRepresentable {
         private var chatId: String?
         private var parent: MessageListView?
         private var atBottom = true
+        var isAtBottom: Bool { atBottom }
+        func stickToBottom() { scrollToBottom() }
         private var scrollRequest = 0
         private var askedForOlder = false
         private var pinnedIds: Set<String> = []
