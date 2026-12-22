@@ -368,8 +368,11 @@ enum NativeBubble {
         // the tail's 5 pt sits on the left of a received bubble, on the
         // right of a sent one.
         if let q = l.quote {
-            l.quote = NSRect(x: (m.fromMe ? 0 : BubbleBackground.tailWidth) + 6, y: q.minY,
-                             width: finalInner + 24 - BubbleBackground.tailWidth - 12, height: q.height)
+            // Measured on the owner's screenshot: a received bubble's side
+            // shows ~2 pt in from its frame, a sent one's ~3 pt from its end.
+            let left: CGFloat = m.fromMe ? 0 : 2, right: CGFloat = m.fromMe ? 3 : 0
+            l.quote = NSRect(x: left + 6, y: q.minY,
+                             width: finalInner + 24 - left - right - 12, height: q.height)
         }
         let outer = finalInner + 24
         let x = m.fromMe ? width - 16 - outer : 16
