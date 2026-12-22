@@ -312,7 +312,9 @@ struct ConversationView: View {
                               onSubmit: runSearch, onOlder: { step(-1) }, onNewer: { step(1) },
                               onClose: { searching = false; query = ""; hits = [] })
                         .padding(.horizontal, 12)
-                        .padding(.top, 8)
+                        // Up into the toolbar's lower margin: ~8 pt under
+                        // its capsules, as in Telegram (it was ~35).
+                        .padding(.top, -19)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -645,6 +647,35 @@ final class DraftBox {
     }
 }
 
+/// A member's photo when Tappo has it, else the initial on their colour.
+private struct MemberPhoto: View {
+    @Environment(AppModel.self) private var model
+    let member: GroupMember
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                Text(String(member.name.prefix(1)).uppercased())
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Palette.tint(for: member.mentionId))
+            }
+        }
+        .frame(width: 30, height: 30)
+        .clipShape(Circle())
+        .task(id: member.id) {
+            let core = model.core, id = member.id
+            image = await Task.detached(priority: .userInitiated) {
+                core?.avatarPath(chatId: id).flatMap { NSImage(contentsOfFile: $0) }
+            }.value
+        }
+    }
+}
+
 struct ComposerView: View {
     @Environment(AppModel.self) private var model
     @Binding var draft: String
@@ -678,10 +709,18 @@ struct ComposerView: View {
         return token == dismissedMention ? nil : token
     }
 
-    private var mentionCandidates: [GroupMember] {
+    /// A row of the "@" list: GIF search first, as in Telegram, then people.
+    private enum MentionRow: Hashable {
+        case gif
+        case person(GroupMember)
+    }
+
+    private var mentionCandidates: [MentionRow] {
         guard let token = mentionToken else { return [] }
         let query = String(token.dropFirst())
-        return Array(members.filter { !$0.isMe && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }.prefix(6))
+        let people = members.filter { !$0.isMe && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
+        let gif = query.isEmpty || "gif".hasPrefix(query.lowercased())
+        return (gif ? [.gif] : []) + people.map { .person($0) }
     }
 
     /// The group's members, fetched once per chat off the main thread.
@@ -699,45 +738,77 @@ struct ComposerView: View {
     private func acceptMention() -> Bool {
         let list = mentionCandidates
         guard !list.isEmpty, let at = draft.lastIndex(of: "@") else { return false }
-        let person = list[min(mentionIndex, list.count - 1)]
-        draft = String(draft[..<at]) + "@" + person.name + " "
-        if !mentions.contains(where: { $0.name == person.name }) {
-            mentions.append(DraftBox.Mention(name: person.name, jid: person.mentionId))
+        switch list[min(mentionIndex, list.count - 1)] {
+        case .gif:
+            // Into the GIF search, the panel taking the list's place.
+            draft = String(draft[..<at]) + "@gif "
+        case .person(let person):
+            draft = String(draft[..<at]) + "@" + person.name + " "
+            if !mentions.contains(where: { $0.name == person.name }) {
+                mentions.append(DraftBox.Mention(name: person.name, jid: person.mentionId))
+            }
         }
         mentionIndex = 0
         return true
     }
 
+    private static let mentionRowHeight: CGFloat = 42
+
+    /// Over the composer like the GIF panel, as wide as the field: at most
+    /// six rows, then it scrolls; the selected row follows the arrows.
     private var mentionList: some View {
         let list = mentionCandidates
-        return VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(list.enumerated()), id: \.offset) { index, person in
-                Button {
-                    mentionIndex = index
-                    _ = acceptMention()
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(String(person.name.prefix(1)).uppercased())
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(Circle().fill(Palette.tint(for: person.mentionId)))
-                        Text(person.name).lineLimit(1)
-                        Spacer(minLength: 0)
+        let selected = min(mentionIndex, max(list.count - 1, 0))
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.offset) { index, row in
+                        Button {
+                            mentionIndex = index
+                            _ = acceptMention()
+                        } label: {
+                            mentionRow(row, selected: index == selected)
+                        }
+                        .buttonStyle(.plain)
+                        .id(index)
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .frame(width: 260, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8)
-                        .fill(index == min(mentionIndex, list.count - 1) ? Palette.accent.opacity(0.25) : .clear))
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
+            .scrollIndicators(.never)
+            .onChange(of: mentionIndex) { _, new in proxy.scrollTo(new) }
         }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 12).fill(.regularMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.2)))
-        .shadow(radius: 6, y: 2)
+        .frame(height: Self.mentionRowHeight * CGFloat(min(list.count, 6)))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .background(RoundedRectangle(cornerRadius: 14).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.secondary.opacity(0.2)))
+        .shadow(radius: 8, y: 2)
+    }
+
+    private func mentionRow(_ row: MentionRow, selected: Bool) -> some View {
+        HStack(spacing: 10) {
+            switch row {
+            case .gif:
+                Text("GIF")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.accentColor))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Cerca GIF")
+                    Text("@gif").font(.caption).foregroundStyle(selected ? .white.opacity(0.8) : .secondary)
+                }
+            case .person(let person):
+                MemberPhoto(member: person)
+                Text(person.name).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(selected ? .white : .primary)
+        .padding(.horizontal, 12)
+        .frame(height: Self.mentionRowHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(selected ? Color.accentColor : .clear)
+        .contentShape(Rectangle())
     }
 
     private func sendGif(_ gif: Giphy.Gif) {
@@ -977,9 +1048,15 @@ struct ComposerView: View {
                                 .offset(y: -50)
                         }
                     }
+                    .overlay(alignment: .bottom) {
+                        // As the GIF panel: above the field, never over it.
+                        if !mentionCandidates.isEmpty {
+                            mentionList.offset(y: -50)
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
                         if !mentionCandidates.isEmpty {
-                            mentionList.alignmentGuide(.top) { d in d[.bottom] + 10 }
+                            EmptyView()
                         } else if gifQuery == nil, !suggestions.isEmpty {
                             suggestionBar.offset(y: -48).fixedSize()
                         }
