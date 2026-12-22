@@ -92,6 +92,13 @@ impl TappoCore {
             let handler_inner = inner.clone();
             let bot = Bot::builder()
                 .with_backend(backend)
+                // How the phone lists Tappo among its linked devices: read
+                // only when linking, so an existing link keeps its old label.
+                .with_device_props(
+                    whatsapp_rust::wacore::store::DevicePropsOverride::new()
+                        .with_os("Tappo")
+                        .with_platform_type(whatsapp_rust::waproto::whatsapp::device_props::PlatformType::Desktop),
+                )
                 .on_event(move |event, client| {
                     let inner = handler_inner.clone();
                     async move { inner.handle_event(event, client).await }
