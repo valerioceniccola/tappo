@@ -207,7 +207,7 @@ final class AppModel {
             DispatchQueue.global(qos: .utility).async { core?.evictMediaCache() }
         }
         notifier.open = { [weak self] id in self?.openFromNotification(id) }
-        TagLink.handler = { [weak self] id in self?.openFromNotification(id) }
+        TagLink.handler = { [weak self] id in self?.openTagged(id) }
         notifier.photo = { [weak core] id in core?.avatarPath(chatId: id) }
         notifier.requestPermission()
     }
@@ -217,6 +217,14 @@ final class AppModel {
         if !searchText.isEmpty { searchText = "" }
         if filter != .all && filter != .archived { filter = .all }
         selectedChatId = chatId
+    }
+
+    /// A tag clicked: that person's own chat, opened empty if there is none
+    /// yet; a tag of ourselves does nothing.
+    private func openTagged(_ jid: String) {
+        let user = { (j: String) in j.split(separator: "@").first.map { String($0.split(separator: ":").first ?? $0) } }
+        if let me = core?.ownJid(), user(me) == user(jid) { return }
+        openFromNotification(jid)
     }
 
     /// The Dock badge: unread chats, not counting muted or archived ones.

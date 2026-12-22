@@ -532,6 +532,13 @@ struct MessageListView: NSViewRepresentable {
                         .environment(\.pinnedIds, pinnedIds)
                         .environment(\.jumpToMessage, JumpAction(run: parent.onJump))
                         .environment(\.bubbleMaxWidth, max((width - 32) * 0.7, 120))
+                        // The cells are hosted outside the window's tree:
+                        // tags open the person's chat here, never in macOS.
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard url.scheme == MessageFormatter.tagScheme else { return .systemAction }
+                            TagLink.open(url)
+                            return .handled
+                        })
                         .padding(.horizontal, 16)
                         // The width the row was measured at (the cells ignore
                         // the window's safe area, so this matches the cell).

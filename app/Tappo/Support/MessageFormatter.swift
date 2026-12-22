@@ -78,8 +78,11 @@ enum MessageFormatter {
                 if let r = Range(name, in: result) {
                     result[r].foregroundColor = Palette.accent
                     result[r].inlinePresentationIntent = (result[r].inlinePresentationIntent ?? []).union(.stronglyEmphasized)
-                    // Not a link: a click on a tag opens nothing.
-                    _ = id
+                    // A link handled inside Tappo only (TagLink): the
+                    // person's chat, never the system.
+                    if id.location != NSNotFound {
+                        result[r].link = URL(string: "\(tagScheme):\(plain.substring(with: id))")
+                    }
                 }
                 // Everything after the name (the id and U+2069), then U+2068.
                 let after = name.location + name.length
