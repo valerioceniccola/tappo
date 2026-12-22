@@ -94,11 +94,15 @@ struct MessageListView: NSViewRepresentable {
                 scroll.contentInsets.top = 10 + view.topInset
                 scroll.scrollerInsets.top = view.topInset
             }
-            if let pane = panes.last, pane.scroll.contentInsets.bottom != 10 + view.bottomInset {
+            // The last message ~11 pt over the floating field, as in Telegram:
+            // the bar's own 10 pt top margin and the tail's drop are part of it.
+            let bottom = view.bottomInset > 0 ? max(view.bottomInset - 10, 10) : 10
+            if let pane = panes.last, pane.scroll.contentInsets.bottom != bottom {
                 // Growing bar: the bottom stays the bottom.
                 let wasAtBottom = pane.coordinator.isAtBottom
-                pane.scroll.contentInsets.bottom = 10 + view.bottomInset
-                pane.scroll.scrollerInsets.bottom = view.bottomInset
+                pane.scroll.contentInsets.bottom = bottom
+                // The scroller runs to the window's bottom, under the glass.
+                pane.scroll.scrollerInsets.bottom = -bottom
                 if wasAtBottom { pane.coordinator.stickToBottom() }
             }
             panes.last?.coordinator.update(view)
@@ -528,7 +532,7 @@ struct MessageListView: NSViewRepresentable {
                 return AnyView(
                     AlbumView(messages: messages, isGroup: parent.isGroup, showSender: showSender)
                         .id(messages[0].id)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, NativeBubble.sideMargin)
                         // The width the row was measured at (the cells ignore
                         // the window's safe area, so this matches the cell).
                         .frame(width: width)
@@ -550,7 +554,7 @@ struct MessageListView: NSViewRepresentable {
                             TagLink.open(url)
                             return .handled
                         })
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, NativeBubble.sideMargin)
                         // The width the row was measured at (the cells ignore
                         // the window's safe area, so this matches the cell).
                         .frame(width: width)

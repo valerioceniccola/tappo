@@ -300,7 +300,7 @@ struct MessageBubble: View {
             }
         }
         .padding(.horizontal, isVoice ? 8 : 12)
-        .padding(.vertical, isVoice ? 8 : 7)
+        .padding(.vertical, isVoice ? 8 : 9)
         .background(
             RoundedRectangle(cornerRadius: 17)
                 .fill(message.fromMe ? Palette.outgoing : Palette.incoming)

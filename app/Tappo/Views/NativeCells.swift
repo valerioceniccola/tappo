@@ -235,6 +235,7 @@ enum NativeBubble {
     }
 
     static let hoverWidth: CGFloat = 60
+    static let sideMargin: CGFloat = 10
 
     /// Layouts already computed, so a reopened chat (and the cell after its
     /// height) measures no text again.
@@ -294,7 +295,9 @@ enum NativeBubble {
         // baseline, so the line sits in the optical middle.
         // 1 pt less above than below: the line box keeps the descender's
         // room under the text, and with equal margins the words sat low.
-        var y: CGFloat = top + 4
+        // Telegram's bubble (owner's screenshot): 32 pt for one line, 2 pt
+        // more above and below than Messages' 28.
+        var y: CGFloat = top + 6
         if senderText != nil {
             l.sender = NSRect(x: 12, y: y, width: inner, height: senderSize.height)
             y += senderSize.height + 4
@@ -359,10 +362,10 @@ enum NativeBubble {
             l.chips = chips
             chipsBox = NSRect(x: 12, y: y, width: size.width, height: size.height)
             metaOnChips = lastRowEnd + 8 + metaWidth <= finalInner
-            y += size.height + (metaOnChips ? 6 : 2 + metaSize.height + 4)
+            y += size.height + (metaOnChips ? 8 : 2 + metaSize.height + 6)
         } else {
             // One line: 26 pt like Messages (owner's screenshot, 2x).
-            y += l.metaOwnLine ? metaSize.height + 4 : 6
+            y += l.metaOwnLine ? metaSize.height + 6 : 8
         }
         // The quote 6 pt from the bubble's edges, as at its top (Telegram):
         // the tail's 5 pt sits on the left of a received bubble, on the
@@ -375,7 +378,8 @@ enum NativeBubble {
                              width: finalInner + 24 - left - right - 12, height: q.height)
         }
         let outer = finalInner + 24
-        let x = m.fromMe ? width - 16 - outer : 16
+        // 10 pt from the chat's sides, as in Telegram.
+        let x = m.fromMe ? width - NativeBubble.sideMargin - outer : NativeBubble.sideMargin
         l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
         // Shift the inner frames into row coordinates.
         func shift(_ r: NSRect?) -> NSRect? { r.map { $0.offsetBy(dx: x, dy: 0) } }
