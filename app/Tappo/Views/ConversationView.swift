@@ -921,29 +921,21 @@ struct ComposerView: View {
                     if let chatId = model.selectedChatId { model.recording(false, in: chatId) }
                 }
             } else {
-            HStack(alignment: .bottom, spacing: 10) {
+            // Telegram's bar: a round glass button each side and the field a
+            // glass capsule between them, the emoji inside it on the right.
+            HStack(alignment: .bottom, spacing: 8) {
                 Button(action: pickFiles) {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 18))
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(height: 34)
+                        .frame(width: Self.barHeight, height: Self.barHeight)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .modifier(GlassCircle())
                 .disabled(model.editing != nil)
                 .help("Allega foto, video o documenti")
                 .accessibilityLabel("Allega")
-                Button { emojiShown = true } label: {
-                    Image(systemName: "face.smiling")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.secondary)
-                        .frame(height: 34)
-                }
-                .buttonStyle(.plain)
-                .help("Emoji")
-                .accessibilityLabel("Emoji")
-                .popover(isPresented: $emojiShown, arrowEdge: .top) {
-                    EmojiPicker { emoji in draft.append(emoji) }
-                }
                 TextField(attachments.isEmpty ? "Scrivi un messaggio" : "Aggiungi una didascalia", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...8)
@@ -1038,9 +1030,27 @@ struct ComposerView: View {
                         if GifPanel.query(in: new) != nil { return }
                         if !new.isEmpty, model.editing == nil, let chatId = model.selectedChatId { model.userTyped(in: chatId) }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 18).fill(Palette.incoming))
+                    .padding(.leading, 16)
+                    .padding(.trailing, 40)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: Self.barHeight)
+                    .overlay(alignment: .bottomTrailing) {
+                        Button { emojiShown = true } label: {
+                            Image(systemName: "face.smiling")
+                                .font(.system(size: 19))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 36, height: Self.barHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 4)
+                        .help("Emoji")
+                        .accessibilityLabel("Emoji")
+                        .popover(isPresented: $emojiShown, arrowEdge: .top) {
+                            EmojiPicker { emoji in draft.append(emoji) }
+                        }
+                    }
+                    .modifier(GlassField())
                     .overlay(alignment: .bottom) {
                         if let query = gifQuery {
                             GifPanel(query: query, results: $gifs, selected: $gifIndex, onPick: sendGif)
@@ -1068,11 +1078,13 @@ struct ComposerView: View {
                         }
                     } label: {
                         Image(systemName: "mic.fill")
-                            .font(.system(size: 18))
-                            .foregroundStyle(Palette.accent)
-                            .frame(width: 26, height: 34)
+                            .font(.system(size: 17))
+                            .foregroundStyle(.secondary)
+                            .frame(width: Self.barHeight, height: Self.barHeight)
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .modifier(GlassCircle())
                     .disabled(model.connection != .connected)
                     .help("Registra una nota vocale")
                     .accessibilityLabel("Registra una nota vocale")
@@ -1086,9 +1098,12 @@ struct ComposerView: View {
                     }
                 } else {
                 Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 26))
-                        .foregroundStyle(canSend ? Palette.accent : Color.secondary)
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: Self.barHeight, height: Self.barHeight)
+                        .background(Circle().fill(canSend ? Palette.accent : Color.secondary.opacity(0.5)))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSend)
@@ -1096,11 +1111,15 @@ struct ComposerView: View {
                 .accessibilityLabel("Invia")
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             }
         }
-        .background(.bar)
+        .background(.bar.opacity(0.7))
     }
+
+    /// The bar's buttons and the field's one-line height.
+    static let barHeight: CGFloat = 40
 
     private var canSend: Bool {
         (!attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1408,6 +1427,33 @@ private struct ProfileLabel: View {
         .padding(.leading, 3)
         .padding(.trailing, 10)
         .contentShape(Rectangle())
+    }
+}
+
+/// A round glass button of the composer.
+private struct GlassCircle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content.background(Circle().fill(.regularMaterial))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.12)))
+        }
+    }
+}
+
+/// The composer's field: a glass capsule, rounder as one line, with a thin
+/// light border; it grows with the lines.
+private struct GlassField: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: ComposerView.barHeight / 2, style: .continuous)
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.12)))
+        } else {
+            content.background(shape.fill(.regularMaterial))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.12)))
+        }
     }
 }
 
