@@ -451,6 +451,24 @@ struct ConversationView: View {
                 editor.insertNewlineIgnoringFieldEditor(nil)
                 return nil
             }
+            // Up and down in an empty composer (no list open: nothing is
+            // typed) go to the previous or next chat; ⌥⌘↑ ⌥⌘↓ always do.
+            if event.keyCode == 125 || event.keyCode == 126,
+               event.window?.isKeyWindow == true, NSApp.keyWindow?.attachedSheet == nil {
+                let plain = flags.intersection([.command, .option, .control, .shift]).isEmpty
+                let always = flags.intersection([.command, .option, .control, .shift]) == [.command, .option]
+                let editor = event.window?.firstResponder as? NSTextView
+                if always || (plain && composerFocused && editor?.string.isEmpty == true && editor?.hasMarkedText() == false) {
+                    let list = model.chats
+                    if let current = list.firstIndex(where: { $0.id == model.selectedChatId }) {
+                        let next = current + (event.keyCode == 125 ? 1 : -1)
+                        if list.indices.contains(next) { model.selectedChatId = list[next].id }
+                    } else if let first = list.first {
+                        model.selectedChatId = first.id
+                    }
+                    return nil
+                }
+            }
             guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
                   event.charactersIgnoringModifiers == "v",
                   event.window?.isKeyWindow == true,

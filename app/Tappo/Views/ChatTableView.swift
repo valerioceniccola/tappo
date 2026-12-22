@@ -119,6 +119,8 @@ struct ChatTableView: NSViewRepresentable {
             settingSelection = true
             if row >= 0 {
                 table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                // Chats changed from the keyboard elsewhere stay in view.
+                table.scrollRowToVisible(row)
             } else {
                 table.deselectAll(nil)
             }
