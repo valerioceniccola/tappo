@@ -686,25 +686,27 @@ struct AudioMessageView: View {
                 .accessibilityLabel(isCurrent && center.isPlaying ? "Pausa" : "Riproduci")
 
                 VStack(alignment: .leading, spacing: 1) {
-                    GeometryReader { geo in
-                        waveform
-                            .contentShape(Rectangle())
-                            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                                if isCurrent { center.seek(to: value.location.x / geo.size.width) }
-                            })
-                    }
-                    .frame(width: Self.waveWidth, height: 16)
-                    HStack(spacing: 6) {
-                        Text(timeLabel)
-                            .font(.system(size: 12))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        // Always in the layout, so hovering moves nothing.
+                    // The speed inside the bubble, right of the waveform and
+                    // as tall as its middle; its room is always kept, so the
+                    // bubble keeps its width at 1×, 1,5× and 2×.
+                    HStack(alignment: .center, spacing: 6) {
+                        GeometryReader { geo in
+                            waveform
+                                .contentShape(Rectangle())
+                                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                                    if isCurrent { center.seek(to: value.location.x / geo.size.width) }
+                                })
+                        }
+                        .frame(width: Self.waveWidth, height: 16)
                         speedButton
                             .opacity(isCurrent || hovering ? 1 : 0)
                             .allowsHitTesting(isCurrent || hovering)
                     }
-                    .frame(height: 15)
+                    Text(timeLabel)
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(height: 15)
                 }
             }
             if fetcher.failure == .expired {
@@ -730,7 +732,7 @@ struct AudioMessageView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .frame(minWidth: 28)
+                .frame(width: 28)
                 .padding(.vertical, 2)
                 .background(Capsule().fill(Color.secondary.opacity(0.18)))
         }
@@ -767,7 +769,8 @@ struct AudioMessageView: View {
         .frame(width: Self.waveWidth, height: 16, alignment: .bottomLeading)
     }
 
-    static let barCount = 38
+    /// 30 bars: the speed capsule sits on their line, in the room 8 more took.
+    static let barCount = 30
     static let waveWidth: CGFloat = CGFloat(barCount) * 4 - 2
 
     /// Bars for notes that came without a waveform: steady per message, so

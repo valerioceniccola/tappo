@@ -102,8 +102,9 @@ struct MessageBubble: View {
     /// only under the mouse (dozens of hidden buttons slowed opening a chat);
     /// the room they need is always kept, so nothing moves.
     private var hoverActions: some View {
-        ZStack {
-            Color.clear.frame(width: 88, height: 1)
+        // Hugging the bubble (6 pt from it), as the native rows do.
+        ZStack(alignment: message.fromMe ? .trailing : .leading) {
+            Color.clear.frame(width: NativeBubble.hoverWidth, height: 1)
             if (hovering || pickerShown || quickOpen || previewHover) && !message.deleted {
                 // React, then reply: forward is in the right-click menu.
                 HStack(spacing: 4) { reactButton; replyButton }
