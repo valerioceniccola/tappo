@@ -426,7 +426,7 @@ impl Store {
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map([parent], |r| Self::chat_from_row(r, now))?;
-        rows.collect()
+        rows.map(|c| c.map(|c| self.named_preview(c))).collect()
     }
 
     pub fn upsert_chat(&self, meta: &ChatMeta) -> rusqlite::Result<()> {
@@ -954,7 +954,7 @@ impl Store {
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params![archived, query], |r| Self::chat_from_row(r, now))?;
-        rows.collect()
+        rows.map(|c| c.map(|c| self.named_preview(c))).collect()
     }
 
     pub fn chat(&self, id: &str, now: i64) -> rusqlite::Result<Option<ChatSummary>> {
@@ -962,6 +962,14 @@ impl Store {
         self.conn
             .query_row(&sql, [id], |r| Self::chat_from_row(r, now))
             .optional()
+            .map(|c| c.map(|c| self.named_preview(c)))
+    }
+
+    /// Tags in the list's preview read "@Name", as in the bubble; plain text.
+    /// Costs nothing for a preview without "@".
+    fn named_preview(&self, mut c: ChatSummary) -> ChatSummary {
+        c.last_message_preview = c.last_message_preview.map(|p| self.resolve_mentions(&p));
+        c
     }
 
     /// Messages of every listed chat whose text contains `query` (any
@@ -1464,6 +1472,8 @@ mod tests {
         s.upsert_chat(&ChatMeta { id: "39333@s.whatsapp.net".into(), title: Some("+39 •••• 33".into()), ..Default::default() }).unwrap();
         let chat = s.chat("39333@s.whatsapp.net", 0).unwrap().unwrap();
         assert_eq!(chat.title, "Michele");
+        // The list's preview names the tag too, as plain text.
+        assert_eq!(chat.last_message_preview.as_deref(), Some("ciao @Michele e @999999"));
         // The same with the dots WhatsApp uses in history sync.
         s.upsert_chat(&ChatMeta { id: "39333@s.whatsapp.net".into(), title: Some("+39∙∙∙∙∙∙∙∙33".into()), ..Default::default() }).unwrap();
         assert_eq!(s.chat("39333@s.whatsapp.net", 0).unwrap().unwrap().title, "Michele");
