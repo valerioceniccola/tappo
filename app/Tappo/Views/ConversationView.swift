@@ -312,9 +312,8 @@ struct ConversationView: View {
                               onSubmit: runSearch, onOlder: { step(-1) }, onNewer: { step(1) },
                               onClose: { searching = false; query = ""; hits = [] })
                         .padding(.horizontal, 12)
-                        // Up into the toolbar's lower margin: ~8 pt under
-                        // its capsules, as in Telegram (it was ~35).
-                        .padding(.top, -19)
+                        // ~8 pt under the header's capsules, as in Telegram.
+                        .padding(.top, 0)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
