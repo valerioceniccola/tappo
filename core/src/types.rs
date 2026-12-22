@@ -337,6 +337,8 @@ pub struct GroupMember {
     pub name: String,
     pub is_me: bool,
     pub is_admin: bool,
+    /// The JID to put in a tag of this person.
+    pub mention_id: String,
 }
 
 /// A message found by the search in the chat list: the chat it is in,

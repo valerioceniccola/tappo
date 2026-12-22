@@ -341,11 +341,11 @@ final class AppModel {
         }
     }
 
-    func send(_ text: String, in chatId: String) {
+    func send(_ text: String, in chatId: String, mentions: [String] = []) {
         stopTyping()
         let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
         do {
-            try core?.sendText(chatId: chatId, text: text, replyToId: reply)
+            try core?.sendText(chatId: chatId, text: text, replyToId: reply, mentions: mentions)
             replyingTo = nil
         } catch {
             NSSound.beep()

@@ -202,6 +202,7 @@ struct ConversationView: View {
             if showingInfo { showingInfo = false }
             if phoneGaveUp { phoneGaveUp = false }
             if !draftBox.text.isEmpty { draftBox.text = "" }
+            if !draftBox.mentions.isEmpty { draftBox.mentions = [] }
             if model.replyingTo != nil { model.replyingTo = nil }
             if pinIndex != 0 { pinIndex = 0 }
             if !attachments.isEmpty { attachments = [] }
@@ -354,7 +355,7 @@ struct ConversationView: View {
                 unseen += 1
             }
 
-            ComposerView(draft: $draftBox.text, attachments: $attachments, focused: $composerFocused,
+            ComposerView(draft: $draftBox.text, mentions: $draftBox.mentions, attachments: $attachments, focused: $composerFocused,
                          onVoice: { model.send(voice: $0, in: chatId) }) {
                 let draft = draftBox.text
                 if let editing = model.editing {
@@ -363,9 +364,11 @@ struct ConversationView: View {
                     model.send(files: attachments, caption: draft, in: chatId)
                     attachments = []
                 } else {
-                    model.send(draft, in: chatId)
+                    let out = draftBox.outgoing()
+                    model.send(out.text, in: chatId, mentions: out.jids)
                 }
                 draftBox.text = ""
+                draftBox.mentions = []
             }
         }
     }
@@ -385,7 +388,7 @@ struct ConversationView: View {
             if let editing = model.editing, editing.chatId == chatId {
                 attachments = []
                 model.replyingTo = nil
-                draftBox.text = editing.text ?? ""
+                draftBox.text = MessageFormatter.plain(editing.text ?? "")
                 composerFocused = true
             }
         }
@@ -595,11 +598,32 @@ struct ConversationView: View {
 @Observable
 final class DraftBox {
     var text = ""
+    /// People tagged in `text` (as "@Name"), with the JID each stands for.
+    var mentions: [Mention] = []
+
+    struct Mention: Equatable {
+        let name: String
+        let jid: String
+    }
+
+    /// The text to send, each "@Name" written back as "@" and the JID's
+    /// user part as WhatsApp expects, and the JIDs tagged.
+    func outgoing() -> (text: String, jids: [String]) {
+        var text = self.text
+        var jids: [String] = []
+        for m in mentions where text.contains("@" + m.name) {
+            let user = m.jid.split(separator: "@").first.map(String.init) ?? m.jid
+            text = text.replacingOccurrences(of: "@" + m.name, with: "@" + user)
+            if !jids.contains(m.jid) { jids.append(m.jid) }
+        }
+        return (text, jids)
+    }
 }
 
 struct ComposerView: View {
     @Environment(AppModel.self) private var model
     @Binding var draft: String
+    @Binding var mentions: [DraftBox.Mention]
     @Binding var attachments: [URL]
     var focused: FocusState<Bool>.Binding
     let onVoice: (VoiceRecorder.Recording) -> Void
@@ -612,6 +636,84 @@ struct ComposerView: View {
     @State private var gifIndex = 0
 
     private var gifQuery: String? { attachments.isEmpty && model.editing == nil ? GifPanel.query(in: draft) : nil }
+
+    // MARK: Tags ("@" in a group)
+
+    @State private var members: [GroupMember] = []
+    @State private var membersFor: String?
+    @State private var mentionIndex = 0
+    /// The "@word" closed with Esc: not offered again.
+    @State private var dismissedMention: String?
+
+    /// The "@word" being written at the end of the draft, in a group.
+    private var mentionToken: String? {
+        guard gifQuery == nil, model.editing == nil, let chat = model.selectedChatId, chat.hasSuffix("@g.us"),
+              let r = draft.range(of: "(?:^|\\s)@[^\\s@]*$", options: .regularExpression) else { return nil }
+        let token = draft[r].trimmingCharacters(in: .whitespacesAndNewlines)
+        return token == dismissedMention ? nil : token
+    }
+
+    private var mentionCandidates: [GroupMember] {
+        guard let token = mentionToken else { return [] }
+        let query = String(token.dropFirst())
+        return Array(members.filter { !$0.isMe && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }.prefix(6))
+    }
+
+    /// The group's members, fetched once per chat off the main thread.
+    private func loadMembers() {
+        guard let chat = model.selectedChatId, membersFor != chat else { return }
+        membersFor = chat
+        members = []
+        let core = model.core
+        DispatchQueue.global(qos: .userInitiated).async {
+            let list = (try? core?.groupInfo(chatId: chat))?.members ?? []
+            DispatchQueue.main.async { if membersFor == chat { members = list } }
+        }
+    }
+
+    private func acceptMention() -> Bool {
+        let list = mentionCandidates
+        guard !list.isEmpty, let at = draft.lastIndex(of: "@") else { return false }
+        let person = list[min(mentionIndex, list.count - 1)]
+        draft = String(draft[..<at]) + "@" + person.name + " "
+        if !mentions.contains(where: { $0.name == person.name }) {
+            mentions.append(DraftBox.Mention(name: person.name, jid: person.mentionId))
+        }
+        mentionIndex = 0
+        return true
+    }
+
+    private var mentionList: some View {
+        let list = mentionCandidates
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(list.enumerated()), id: \.offset) { index, person in
+                Button {
+                    mentionIndex = index
+                    _ = acceptMention()
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(String(person.name.prefix(1)).uppercased())
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Palette.tint(for: person.mentionId)))
+                        Text(person.name).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .frame(width: 260, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8)
+                        .fill(index == min(mentionIndex, list.count - 1) ? Palette.accent.opacity(0.25) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.regularMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.2)))
+        .shadow(radius: 6, y: 2)
+    }
 
     private func sendGif(_ gif: Giphy.Gif) {
         guard let chatId = model.selectedChatId else { return }
@@ -759,11 +861,22 @@ struct ComposerView: View {
                             if gifs.indices.contains(gifIndex) { sendGif(gifs[gifIndex]) }
                             return .handled
                         }
+                        if acceptMention() { return .handled }
                         if acceptSuggestion() { return .handled }
                         send()
                         return .handled
                     }
-                    .onKeyPress(.tab) { acceptSuggestion() ? .handled : .ignored }
+                    .onKeyPress(.tab) { acceptMention() || acceptSuggestion() ? .handled : .ignored }
+                    .onKeyPress(.upArrow) {
+                        guard !mentionCandidates.isEmpty else { return .ignored }
+                        mentionIndex = max(0, min(mentionIndex, mentionCandidates.count - 1) - 1)
+                        return .handled
+                    }
+                    .onKeyPress(.downArrow) {
+                        guard !mentionCandidates.isEmpty else { return .ignored }
+                        mentionIndex = min(mentionCandidates.count - 1, mentionIndex + 1)
+                        return .handled
+                    }
                     .onKeyPress(.leftArrow) {
                         if gifQuery != nil, !gifs.isEmpty {
                             gifIndex = max(0, gifIndex - 1)
@@ -783,6 +896,10 @@ struct ComposerView: View {
                         return .handled
                     }
                     .onKeyPress(.escape) {
+                        if let token = mentionToken, !mentionCandidates.isEmpty {
+                            dismissedMention = token
+                            return .handled
+                        }
                         if gifQuery != nil {
                             draft = ""
                             gifs = []
@@ -807,6 +924,10 @@ struct ComposerView: View {
                     }
                     .onChange(of: draft) { _, new in
                         suggestionIndex = 0
+                        if mentionToken != nil { loadMembers() } else { mentionIndex = 0 }
+                        if let dismissed = dismissedMention, !new.hasSuffix(dismissed) { dismissedMention = nil }
+                        // A tag whose name was deleted is no longer one.
+                        if !mentions.isEmpty { mentions.removeAll { !new.contains("@" + $0.name) } }
                         if EmojiSuggestions.token(new) != dismissedToken { dismissedToken = nil }
                         // No "sta scrivendo" while searching GIFs.
                         if GifPanel.query(in: new) != nil { return }
@@ -822,7 +943,9 @@ struct ComposerView: View {
                         }
                     }
                     .overlay(alignment: .topLeading) {
-                        if gifQuery == nil, !suggestions.isEmpty {
+                        if !mentionCandidates.isEmpty {
+                            mentionList.alignmentGuide(.top) { d in d[.bottom] + 10 }
+                        } else if gifQuery == nil, !suggestions.isEmpty {
                             suggestionBar.offset(y: -48).fixedSize()
                         }
                     }

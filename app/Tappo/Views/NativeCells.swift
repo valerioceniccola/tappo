@@ -67,7 +67,9 @@ enum NativeBubble {
                 attrs[.link] = link
                 attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
-            if run.foregroundColor != nil {
+            if run.foregroundColor == Palette.accent {
+                attrs[.foregroundColor] = NSColor(Palette.accent)  // tags
+            } else if run.foregroundColor != nil {
                 attrs[.foregroundColor] = NSColor.secondaryLabelColor  // "> quote" lines
             }
             attrs[.font] = font
@@ -615,7 +617,7 @@ final class NativeTextCell: NSTableCellView {
         if let text = m.text {
             menu.addItem(BlockMenuItem("Copia") {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
+                NSPasteboard.general.setString(MessageFormatter.plain(text), forType: .string)
             })
         }
         if m.fromMe && m.status != .pending && m.status != .failed

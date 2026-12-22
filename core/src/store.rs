@@ -1105,7 +1105,7 @@ impl Store {
         let mut page: Vec<ChatMessage> = rows.into_iter().rev().map(RowMessage::finish).collect();
         for m in &mut page {
             m.text = m.text.take().map(|t| {
-                if m.kind == MessageKind::System { self.resolve_people(&t) } else { self.resolve_mentions(&t) }
+                if m.kind == MessageKind::System { self.resolve_people(&t) } else { self.mark_mentions(&t) }
             });
             m.reply_preview = m.reply_preview.take().map(|t| self.resolve_mentions(&t));
         }
@@ -1125,6 +1125,17 @@ impl Store {
     /// Turns "@393331234567" or "@<lid>" mentions into "@Name" when the
     /// person is known.
     pub fn resolve_mentions(&self, text: &str) -> String {
+        self.mentions(text, false)
+    }
+
+    /// As `resolve_mentions`, with each tag between U+2068 and U+2069
+    /// (invisible isolates) so the app can draw it as a tag.
+    pub fn mark_mentions(&self, text: &str) -> String {
+        self.mentions(text, true)
+    }
+
+    fn mentions(&self, text: &str, mark: bool) -> String {
+        let (open, close) = if mark { ("\u{2068}", "\u{2069}") } else { ("", "") };
         if !text.contains('@') {
             return text.to_string();
         }
@@ -1140,8 +1151,8 @@ impl Store {
                     .display_name(&format!("{number}@lid"))
                     .or_else(|| self.display_name(&format!("{number}@s.whatsapp.net")));
                 match name {
-                    Some(name) => out.push_str(&format!("@{name}")),
-                    None => out.push_str(&rest[at..at + 1 + digits]),
+                    Some(name) => out.push_str(&format!("{open}@{name}{close}")),
+                    None => out.push_str(&format!("{open}{}{close}", &rest[at..at + 1 + digits])),
                 }
                 rest = &after[digits..];
             } else {
@@ -1433,7 +1444,8 @@ mod tests {
         let m = &s.messages("39333@s.whatsapp.net", None, 10).unwrap()[0];
         assert_eq!(m.sender_name.as_deref(), Some("Michele"));
         assert_eq!(m.sender_id, "39333@s.whatsapp.net");
-        assert_eq!(m.text.as_deref(), Some("ciao @Michele e @999999"));
+        // Tags come marked by invisible isolates, for the app to draw them.
+        assert_eq!(m.text.as_deref(), Some("ciao \u{2068}@Michele\u{2069} e \u{2068}@999999\u{2069}"));
         s.insert_message(&NewMessage {
             chat_id: "39333@s.whatsapp.net".into(),
             id: "B".into(),

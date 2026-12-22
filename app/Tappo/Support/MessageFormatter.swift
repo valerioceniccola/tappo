@@ -15,7 +15,14 @@ enum MessageFormatter {
         (try! NSRegularExpression(pattern: "(?<![\\w~])~(?=\\S)([^~\\n]+?)(?<=\\S)~(?![\\w~])"), .strikethrough),
     ]
 
+    private static let mentionRegex = try! NSRegularExpression(pattern: "\u{2068}(@[^\u{2069}]*)\u{2069}")
+
     private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    /// The text without the core's tag marks, to copy or edit.
+    static func plain(_ text: String) -> String {
+        text.contains("\u{2068}") ? text.replacingOccurrences(of: "\u{2068}", with: "").replacingOccurrences(of: "\u{2069}", with: "") : text
+    }
 
     static func format(_ text: String) -> AttributedString {
         if let hit = cache.object(forKey: text as NSString) { return hit.value }
@@ -25,6 +32,8 @@ enum MessageFormatter {
         if let detector = linkDetector {
             let ns = text as NSString
             for match in detector.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                // E-mail addresses stay plain text (selectable, not links).
+                if match.url?.scheme == "mailto" { continue }
                 linkRanges.append(match.range)
                 if let url = match.url, let r = Range(match.range, in: result) {
                     result[r].link = url
@@ -51,6 +60,20 @@ enum MessageFormatter {
                 let head = NSRange(location: whole.location, length: markerLen)
                 if let t = Range(tail, in: result) { result.removeSubrange(t) }
                 if let h = Range(head, in: result) { result.removeSubrange(h) }
+            }
+        }
+        // Tags: the core marks them with U+2068 … U+2069; drawn in the
+        // accent colour, the marks removed.
+        if text.contains("\u{2068}") {
+            let plain = String(result.characters) as NSString
+            for match in mentionRegex.matches(in: plain as String, range: NSRange(location: 0, length: plain.length)).reversed() {
+                let whole = match.range
+                if let r = Range(match.range(at: 1), in: result) {
+                    result[r].foregroundColor = Palette.accent
+                    result[r].inlinePresentationIntent = (result[r].inlinePresentationIntent ?? []).union(.stronglyEmphasized)
+                }
+                if let tail = Range(NSRange(location: whole.location + whole.length - 1, length: 1), in: result) { result.removeSubrange(tail) }
+                if let head = Range(NSRange(location: whole.location, length: 1), in: result) { result.removeSubrange(head) }
             }
         }
         // "> quote" lines read as quotes.

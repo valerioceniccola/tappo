@@ -459,7 +459,9 @@ impl TappoCore {
 
     /// Sends a text message. It shows up at once as pending and turns into
     /// sent (or failed) when the server answers.
-    pub fn send_text(&self, chat_id: String, text: String, reply_to_id: Option<String>) -> Result<(), CoreError> {
+    /// `mentions`: the JIDs of the people tagged, each written in the text
+    /// as "@" and the JID's user part, as WhatsApp does.
+    pub fn send_text(&self, chat_id: String, text: String, reply_to_id: Option<String>, mentions: Vec<String>) -> Result<(), CoreError> {
         let text = text.trim_end().to_string();
         if text.is_empty() {
             return Ok(());
@@ -479,8 +481,14 @@ impl TappoCore {
                         Parsed::Content(c) => Some(convert::preview_text(c.kind, c.text.as_deref())),
                         _ => None,
                     };
-                    let ctx = whatsapp_rust::wacore::proto_helpers::build_quote_context(id.clone(), sender, &quoted);
+                    let mut ctx = whatsapp_rust::wacore::proto_helpers::build_quote_context(id.clone(), sender, &quoted);
+                    ctx.mentioned_jid = mentions.clone();
                     (wa::Message::text_with_context(text.clone(), ctx), preview)
+                }
+                _ if !mentions.is_empty() => {
+                    let mut ctx = wa::ContextInfo::default();
+                    ctx.mentioned_jid = mentions.clone();
+                    (wa::Message::text_with_context(text.clone(), ctx), None)
                 }
                 _ => (wa::Message::text(text.clone()), None),
             }
@@ -959,7 +967,9 @@ impl TappoCore {
                 "Partecipante".to_string()
             };
             let is_admin = p.is_admin();
-            members.push(GroupMember { id, name, is_me, is_admin });
+            // Tags name people the way the group addresses them (LID or phone).
+            let mention_id = p.jid.to_non_ad_string();
+            members.push(GroupMember { id, name, is_me, is_admin, mention_id });
         }
         // Me first, then admins, then by name; numbers after names.
         members.sort_by_key(|m| (!m.is_me, !m.is_admin, m.name.starts_with('+'), m.name.to_lowercase()));

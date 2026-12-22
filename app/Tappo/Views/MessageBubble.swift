@@ -57,7 +57,7 @@ struct MessageBubble: View {
                 if let text = message.text {
                     Button("Copia") {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(text, forType: .string)
+                        NSPasteboard.general.setString(MessageFormatter.plain(text), forType: .string)
                     }
                 }
                 if canEdit {
