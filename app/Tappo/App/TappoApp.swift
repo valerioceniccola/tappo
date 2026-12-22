@@ -13,6 +13,12 @@ struct TappoApp: App {
             ContentView()
                 .environment(model)
                 .preferredColorScheme(theme.colorScheme)
+                // Tags in SwiftUI bubbles open the person's chat.
+                .environment(\.openURL, OpenURLAction { url in
+                    guard url.scheme == MessageFormatter.tagScheme else { return .systemAction }
+                    TagLink.open(url)
+                    return .handled
+                })
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     if let id = model.selectedChatId { model.markRead(id) }
                 }

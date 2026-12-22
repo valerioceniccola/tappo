@@ -429,7 +429,8 @@ final class ChatCell: NSTableCellView {
         time.textColor = selected ? .white.withAlphaComponent(0.75) : (unread ? accent : .secondaryLabelColor)
         preview.attributedStringValue = previewText(chat, selected: selected, accent: accent)
         badge.isHidden = !unread
-        if unread { badge.configure("\(chat.unreadCount)", color: selected ? .white.withAlphaComponent(0.3) : chat.muted ? .secondaryLabelColor : accent) }
+        // "@" in front when one of the unread messages tags us, as in WhatsApp.
+        if unread { badge.configure(chat.mentioned ? "@ \(chat.unreadCount)" : "\(chat.unreadCount)", color: selected ? .white.withAlphaComponent(0.3) : chat.muted ? .secondaryLabelColor : accent) }
         muted.isHidden = !chat.muted
         pin.isHidden = !chat.pinned
         let iconColor: NSColor = selected ? .white.withAlphaComponent(0.75) : .tertiaryLabelColor

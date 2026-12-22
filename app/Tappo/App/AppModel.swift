@@ -207,6 +207,7 @@ final class AppModel {
             DispatchQueue.global(qos: .utility).async { core?.evictMediaCache() }
         }
         notifier.open = { [weak self] id in self?.openFromNotification(id) }
+        TagLink.handler = { [weak self] id in self?.openFromNotification(id) }
         notifier.photo = { [weak core] id in core?.avatarPath(chatId: id) }
         notifier.requestPermission()
     }

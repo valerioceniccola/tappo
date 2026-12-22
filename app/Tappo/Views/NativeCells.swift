@@ -65,7 +65,10 @@ enum NativeBubble {
             }
             if let link = run.link {
                 attrs[.link] = link
-                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                // Tags are links too, but read as names: no underline.
+                if link.scheme != MessageFormatter.tagScheme {
+                    attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                }
             }
             if run.foregroundColor == Palette.accent {
                 attrs[.foregroundColor] = NSColor(Palette.accent)  // tags
@@ -633,6 +636,15 @@ final class NativeTextCell: NSTableCellView {
 /// The message text. Right-click shows the message's menu, not the text
 /// field's own (a selection still copies with ⌘C).
 private final class BodyField: NSTextField {
+    /// A click on a tag opens that person's chat instead of a browser.
+    @objc func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        if let url = link as? URL, url.scheme == MessageFormatter.tagScheme {
+            TagLink.open(url)
+            return true
+        }
+        return false
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         var view = superview
         while let v = view, !(v is NativeTextCell) { view = v.superview }
@@ -1262,3 +1274,13 @@ final class QuickReactions: NSObject, NSPopoverDelegate {
     }
 }
 
+
+/// Where a click on a tag goes: set by the model.
+@MainActor
+enum TagLink {
+    static var handler: ((String) -> Void)?
+    static func open(_ url: URL) {
+        let jid = String(url.absoluteString.dropFirst(MessageFormatter.tagScheme.count + 1))
+        if !jid.isEmpty { handler?(jid) }
+    }
+}

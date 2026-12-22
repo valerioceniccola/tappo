@@ -947,7 +947,17 @@ struct ComposerView: View {
                         model.replyingTo = nil
                         return .handled
                     }
-                    .onChange(of: draft) { _, new in
+                    .onChange(of: draft) { old, new in
+                        // A tag goes as one piece: one character deleted
+                        // inside "@Name" takes the whole tag.
+                        if new.count == old.count - 1 {
+                            for m in mentions {
+                                guard let r = old.range(of: "@" + m.name),
+                                      new.hasPrefix(old[..<r.lowerBound]), new.hasSuffix(old[r.upperBound...]) else { continue }
+                                draft = String(old[..<r.lowerBound]) + String(old[r.upperBound...])
+                                return
+                            }
+                        }
                         suggestionIndex = 0
                         if mentionToken != nil { loadMembers() } else { mentionIndex = 0 }
                         if let dismissed = dismissedMention, !new.hasSuffix(dismissed) { dismissedMention = nil }

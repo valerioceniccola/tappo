@@ -263,7 +263,20 @@ impl Store {
         if !has_read_until {
             conn.execute_batch("ALTER TABLE chats ADD COLUMN read_until INTEGER NOT NULL DEFAULT 0;")?;
         }
+        // Someone tagged us in a message still unread: the list shows "@".
+        let has_mentioned: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('chats') WHERE name = 'mentioned'")?
+            .exists([])?;
+        if !has_mentioned {
+            conn.execute_batch("ALTER TABLE chats ADD COLUMN mentioned INTEGER NOT NULL DEFAULT 0;")?;
+        }
         Ok(Self { conn })
+    }
+
+    /// A message still unread tags us.
+    pub fn set_mentioned(&self, chat_id: &str) -> rusqlite::Result<()> {
+        self.conn.execute("UPDATE chats SET mentioned = 1 WHERE id = ?1 AND unread > 0", [chat_id])?;
+        Ok(())
     }
 
     /// The chat was read on another device of ours at `ts` (seconds): clear
@@ -280,6 +293,11 @@ impl Store {
              WHERE id = ?1 AND unread > 0",
             params![chat_id, ts, MessageKind::System as i64],
         )?;
+        self.conn.execute(
+            "UPDATE chats SET mentioned = 0 WHERE id = ?1 AND unread = 0",
+            params![chat_id],
+        )?;
+
         Ok(())
     }
 
@@ -512,7 +530,7 @@ impl Store {
         if m.from_me {
             // Writing from another device means the chat has been read.
             self.conn
-                .execute("UPDATE chats SET unread = 0 WHERE id = ?1", [&m.chat_id])?;
+                .execute("UPDATE chats SET unread = 0, mentioned = 0 WHERE id = ?1", [&m.chat_id])?;
         }
         Ok(true)
     }
@@ -792,7 +810,7 @@ impl Store {
 
     pub fn mark_read(&self, chat_id: &str) -> rusqlite::Result<()> {
         self.conn
-            .execute("UPDATE chats SET unread = 0 WHERE id = ?1", [chat_id])?;
+            .execute("UPDATE chats SET unread = 0, mentioned = 0 WHERE id = ?1", [chat_id])?;
         Ok(())
     }
 
@@ -879,7 +897,8 @@ impl Store {
         format!(
             "SELECT id, name, is_group, last_ts, last_preview, last_from_me, unread, pinned,
                     muted_until, archived, last_status, hidden, parent_id, sub_kind,
-                    (SELECT NULLIF(p.title, '') FROM chats p WHERE p.id = parent_id) AS community
+                    (SELECT NULLIF(p.title, '') FROM chats p WHERE p.id = parent_id) AS community,
+                    mentioned
              FROM (SELECT c.*,
                           CASE WHEN c.is_group THEN COALESCE(NULLIF(c.title, ''), {name})
                           -- One-to-one: the address-book name wins; a title that is
@@ -905,7 +924,9 @@ impl Store {
         let community_title: Option<String> = r.get(14)?;
         // The announcement group goes by its community's name, as in WhatsApp.
         let title = if is_announcement { community_title.clone().or(title) } else { title };
+        let mentioned = r.get::<_, i64>(15).unwrap_or(0) > 0;
         Ok(ChatSummary {
+            mentioned,
             community_id,
             community_title,
             is_announcement,
@@ -1147,9 +1168,14 @@ impl Store {
             let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
             if digits >= 5 {
                 let number = &after[..digits];
-                let name = self
-                    .display_name(&format!("{number}@lid"))
-                    .or_else(|| self.display_name(&format!("{number}@s.whatsapp.net")));
+                let lid = format!("{number}@lid");
+                let pn = format!("{number}@s.whatsapp.net");
+                let found = self
+                    .display_name(&lid)
+                    .map(|n| (n, &lid))
+                    .or_else(|| self.display_name(&pn).map(|n| (n, &pn)));
+                // Marked tags carry whom they name, after U+2063, for a click.
+                let name = found.map(|(n, id)| if mark { format!("{n}\u{2063}{}", self.canonical(id)) } else { n });
                 match name {
                     Some(name) => out.push_str(&format!("{open}@{name}{close}")),
                     None => out.push_str(&format!("{open}{}{close}", &rest[at..at + 1 + digits])),
@@ -1445,7 +1471,7 @@ mod tests {
         assert_eq!(m.sender_name.as_deref(), Some("Michele"));
         assert_eq!(m.sender_id, "39333@s.whatsapp.net");
         // Tags come marked by invisible isolates, for the app to draw them.
-        assert_eq!(m.text.as_deref(), Some("ciao \u{2068}@Michele\u{2069} e \u{2068}@999999\u{2069}"));
+        assert_eq!(m.text.as_deref(), Some("ciao \u{2068}@Michele\u{2063}39333@s.whatsapp.net\u{2069} e \u{2068}@999999\u{2069}"));
         s.insert_message(&NewMessage {
             chat_id: "39333@s.whatsapp.net".into(),
             id: "B".into(),

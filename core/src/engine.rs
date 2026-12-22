@@ -1556,6 +1556,13 @@ impl Inner {
                         let _ = store.set_poll_secret(&chat_id, &msg.id, &secret);
                     }
                 if store.insert_message(&msg, true).unwrap_or(false) && !msg.from_me {
+                    // Tagged: "@" and our number or LID in the text.
+                    let me = self.client.lock().unwrap().clone();
+                    let tagged = me.is_some_and(|client| msg.text.as_deref().is_some_and(|t| {
+                        [client.pn(), client.lid()].into_iter().flatten()
+                            .any(|j| t.contains(&format!("@{}", j.user)))
+                    }));
+                    if tagged { let _ = store.set_mentioned(&chat_id); }
                     incoming = Some(msg);
                 }
             }

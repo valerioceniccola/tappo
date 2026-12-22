@@ -20,6 +20,8 @@ pub struct ChatSummary {
     pub community_title: Option<String>,
     /// The community's announcement group: shown under the community's name.
     pub is_announcement: bool,
+    /// A message still unread tags us.
+    pub mentioned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
