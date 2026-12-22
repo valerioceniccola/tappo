@@ -263,6 +263,8 @@ struct MessageBubble: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.15)))
+                // Out to 6 pt from the bubble's sides, as at its top.
+                .padding(.horizontal, isVoice ? -2 : -6)
                 .contentShape(Rectangle())
                 .onTapGesture { if let id = message.replyToId { jumpToMessage.run(id) } }
                 .help("Vai al messaggio")

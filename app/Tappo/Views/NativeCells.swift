@@ -364,6 +364,13 @@ enum NativeBubble {
             // One line: 26 pt like Messages (owner's screenshot, 2x).
             y += l.metaOwnLine ? metaSize.height + 4 : 6
         }
+        // The quote 6 pt from the bubble's edges, as at its top (Telegram):
+        // the tail's 5 pt sits on the left of a received bubble, on the
+        // right of a sent one.
+        if let q = l.quote {
+            l.quote = NSRect(x: (m.fromMe ? 0 : BubbleBackground.tailWidth) + 6, y: q.minY,
+                             width: finalInner + 24 - BubbleBackground.tailWidth - 12, height: q.height)
+        }
         let outer = finalInner + 24
         let x = m.fromMe ? width - 16 - outer : 16
         l.bubble = NSRect(x: x, y: top, width: outer, height: y - top)
