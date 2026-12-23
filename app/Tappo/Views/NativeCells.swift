@@ -1095,10 +1095,10 @@ enum ReactionChips {
 
     /// A step lighter than the bubble in dark mode, darker in light; yours
     /// stronger, as Telegram marks the one you chose.
-    /// Ours filled with Tappo's green, as Telegram fills it with its blue;
-    /// the others' as before.
+    /// Ours filled with the blue of the selected chat in the list, as
+    /// Telegram fills it; the others' as before.
     static func fill(mine: Bool) -> NSColor {
-        if mine { return NSColor(Palette.accent) }
+        if mine { return .controlAccentColor }
         return NSColor(name: nil) { appearance in
             let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             return dark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.07)
