@@ -1095,11 +1095,13 @@ enum ReactionChips {
 
     /// A step lighter than the bubble in dark mode, darker in light; yours
     /// stronger, as Telegram marks the one you chose.
+    /// Ours filled with Tappo's green, as Telegram fills it with its blue;
+    /// the others' as before.
     static func fill(mine: Bool) -> NSColor {
-        NSColor(name: nil) { appearance in
+        if mine { return NSColor(Palette.accent) }
+        return NSColor(name: nil) { appearance in
             let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return dark ? NSColor(white: 1, alpha: mine ? 0.26 : 0.12)
-                        : NSColor(white: 0, alpha: mine ? 0.16 : 0.07)
+            return dark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.07)
         }
     }
 }
@@ -1157,7 +1159,8 @@ final class ReactionChipsView: NSView {
             } else {
                 let label = NSTextField(labelWithString: "\(chip.count)")
                 label.font = ReactionChips.countFont
-                label.textColor = .labelColor
+                // On our green the number reads in white.
+                label.textColor = chip.emoji == mine ? .white : .labelColor
                 label.sizeToFit()
                 label.frame.origin = NSPoint(x: x - 2, y: chip.frame.midY - label.frame.height / 2)
                 addSubview(label)
