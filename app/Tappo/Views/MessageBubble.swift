@@ -93,8 +93,11 @@ struct MessageBubble: View {
     }
 
     /// WhatsApp allows editing our text messages for 15 minutes.
-    private var canEdit: Bool {
-        message.fromMe && message.kind == .text && message.status != .pending && message.status != .failed
+    private var canEdit: Bool { Self.canEdit(message) }
+
+    /// WhatsApp's rule for editing: ours, text, sent, within 15 minutes.
+    static func canEdit(_ message: ChatMessage) -> Bool {
+        message.fromMe && !message.deleted && message.kind == .text && message.status != .pending && message.status != .failed
             && Date().timeIntervalSince1970 - TimeInterval(message.timestamp) < 15 * 60
     }
 

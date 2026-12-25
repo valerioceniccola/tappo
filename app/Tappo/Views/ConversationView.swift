@@ -493,14 +493,23 @@ struct ConversationView: View {
                 editor.insertNewlineIgnoringFieldEditor(nil)
                 return nil
             }
-            // Up and down in an empty composer (no list open: nothing is
-            // typed) go to the previous or next chat; ⌥⌘↑ ⌥⌘↓ always do.
+            // ⌥⌘↑ ⌥⌘↓ go to the previous or next chat. Up in an empty
+            // composer edits our last message, as in Telegram and Slack.
             if event.keyCode == 125 || event.keyCode == 126,
                event.window?.isKeyWindow == true, NSApp.keyWindow?.attachedSheet == nil {
                 let plain = flags.intersection([.command, .option, .control, .shift]).isEmpty
                 let always = flags.intersection([.command, .option, .control, .shift]) == [.command, .option]
                 let editor = event.window?.firstResponder as? NSTextView
-                if always || (plain && composerFocused && editor?.string.isEmpty == true && editor?.hasMarkedText() == false) {
+                if plain, event.keyCode == 126, composerFocused, editor?.string.isEmpty == true,
+                   editor?.hasMarkedText() == false, attachments.isEmpty, model.replyingTo == nil, model.editing == nil {
+                    // Our very last message only: an older one is never picked.
+                    if let mine = messages.last(where: { $0.fromMe && $0.kind != .system }), MessageBubble.canEdit(mine) {
+                        model.editing = mine
+                        return nil
+                    }
+                    return event
+                }
+                if always {
                     let list = model.chats
                     if let current = list.firstIndex(where: { $0.id == model.selectedChatId }) {
                         let next = current + (event.keyCode == 125 ? 1 : -1)
