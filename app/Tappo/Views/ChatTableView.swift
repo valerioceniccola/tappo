@@ -28,7 +28,7 @@ struct ChatTableView: NSViewRepresentable {
         // The row draws its own selection (ChatRowView): the source list's
         // material otherwise turns it gray whenever the window is not key.
         table.selectionHighlightStyle = .none
-        table.rowHeight = 72
+        table.rowHeight = 70
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.backgroundColor = .clear
         table.allowsEmptySelection = true
@@ -131,7 +131,7 @@ struct ChatTableView: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { chats.count + (hits.isEmpty ? 0 : hits.count + 1) }
 
-        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { row == headerRow ? 34 : 72 }
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { row == headerRow ? 34 : 70 }
 
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { row != headerRow }
 
@@ -302,13 +302,14 @@ final class ChatRowView: NSTableRowView {
         super.drawBackground(in: dirtyRect)
         if isSelected {
             NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 1), xRadius: 12, yRadius: 12).fill()
+            // Telegram's: 64 pt tall, 3 pt in from every side, 14 pt corners.
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 14, yRadius: 14).fill()
             return
         }
         guard !isNextRowSelected else { return }
         NSColor.separatorColor.setFill()
-        // From the text to the time's edge, as in Messages.
-        NSRect(x: 72, y: bounds.maxY - 0.5, width: bounds.width - 72 - 14, height: 0.5).fill()
+        // From the text to the list's right edge, as in Telegram.
+        NSRect(x: 70, y: bounds.maxY - 0.5, width: bounds.width - 70, height: 0.5).fill()
     }
 }
 
@@ -368,8 +369,10 @@ enum ChatMenuItems {
 final class ChatCell: NSTableCellView {
     private let avatar = AvatarView()
     private let title = ChatCell.label(.systemFont(ofSize: NSFont.systemFontSize))
-    private let time = ChatCell.label(.monospacedDigitSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize, weight: .regular))
-    private let preview = ChatCell.label(.preferredFont(forTextStyle: .callout))
+    // Telegram's sizes (owner's side-by-side screenshot): time ~15% larger
+    // than the caption, preview 13 pt on 16 pt lines.
+    private let time = ChatCell.label(.monospacedDigitSystemFont(ofSize: 12, weight: .regular))
+    private let preview = ChatCell.label(.systemFont(ofSize: 13))
     private let badge = BadgeView()
     private let muted = NSImageView()
     private let pin = NSImageView()
@@ -384,9 +387,9 @@ final class ChatCell: NSTableCellView {
         preview.maximumNumberOfLines = 2
         preview.cell?.wraps = true
         time.alignment = .right
-        for (view, name) in [(muted, "bell.slash.fill"), (pin, "pin.fill")] {
+        for (view, name, size) in [(muted, "bell.slash.fill", CGFloat(9)), (pin, "pin.fill", CGFloat(11))] {
             view.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 9, weight: .regular))
+                .withSymbolConfiguration(.init(pointSize: size, weight: .regular))
             view.contentTintColor = .tertiaryLabelColor
         }
         for v in [avatar, title, time, preview, badge, muted, pin] as [NSView] { addSubview(v) }
@@ -425,11 +428,15 @@ final class ChatCell: NSTableCellView {
         let accent = NSColor(Palette.accent)
         let unread = chat.unreadCount > 0
         title.stringValue = chat.title
-        // Bold for every chat, as in Messages; unread ones stand out by their badge.
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .bold)
+        // Medium, as in Telegram; unread ones stand out by their badge.
+        title.font = .systemFont(ofSize: 13, weight: .medium)
         title.textColor = selected ? .white : .labelColor
-        time.stringValue = Formatters.listTime(chat.lastMessageAt)
-        time.textColor = selected ? .white.withAlphaComponent(0.75) : (unread ? accent : .secondaryLabelColor)
+        // The ticks of our last message sit left of the time, as in Telegram.
+        let timeColor: NSColor = selected ? .white.withAlphaComponent(0.75) : (unread ? accent : .secondaryLabelColor)
+        let timeText = NSMutableAttributedString(attributedString: ticksText(chat, selected: selected, font: time.font ?? .systemFont(ofSize: 12)))
+        timeText.append(NSAttributedString(string: Formatters.listTime(chat.lastMessageAt),
+                                           attributes: [.font: time.font ?? .systemFont(ofSize: 12), .foregroundColor: timeColor]))
+        time.attributedStringValue = timeText
         preview.attributedStringValue = previewText(chat, selected: selected, accent: accent)
         badge.isHidden = !unread
         // "@" in front when one of the unread messages tags us, as in WhatsApp.
@@ -443,12 +450,8 @@ final class ChatCell: NSTableCellView {
             .compactMap { $0 }.joined(separator: ", "))
     }
 
-    private func previewText(_ chat: ChatSummary, selected: Bool, accent: NSColor) -> NSAttributedString {
-        let font = preview.font ?? .preferredFont(forTextStyle: .callout)
-        if let activity {
-            return NSAttributedString(string: activity, attributes: [.font: font, .foregroundColor: selected ? .white : accent])
-        }
-        let gray: NSColor = selected ? .white.withAlphaComponent(0.75) : .secondaryLabelColor
+    /// The state of our last message (clock, ticks, failure), then a space.
+    private func ticksText(_ chat: ChatSummary, selected: Bool, font: NSFont) -> NSAttributedString {
         let out = NSMutableAttributedString()
         if chat.lastMessageFromMe {
             let tick = selected ? NSColor.white.withAlphaComponent(0.75) : .secondaryLabelColor
@@ -471,9 +474,23 @@ final class ChatCell: NSTableCellView {
             }
             out.append(NSAttributedString(string: " ", attributes: [.font: font]))
         }
+        return out
+    }
+
+    private func previewText(_ chat: ChatSummary, selected: Bool, accent: NSColor) -> NSAttributedString {
+        let font = preview.font ?? .preferredFont(forTextStyle: .callout)
+        if let activity {
+            return NSAttributedString(string: activity, attributes: [.font: font, .foregroundColor: selected ? .white : accent])
+        }
+        let gray: NSColor = selected ? .white.withAlphaComponent(0.75) : .secondaryLabelColor
+        let out = NSMutableAttributedString()
+        // Our "Tu:" ticks moved next to the time; a draft or typing shows as before.
         out.append(NSAttributedString(string: chat.lastMessagePreview ?? " ", attributes: [.font: font, .foregroundColor: gray]))
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
+        // Telegram's 16 pt lines.
+        style.minimumLineHeight = 16
+        style.maximumLineHeight = 16
         out.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: out.length))
         return out
     }
@@ -485,35 +502,41 @@ final class ChatCell: NSTableCellView {
         // row has laid it out, and the margins doubled.
         let dx = frame.minX
         let w = (superview?.bounds.width ?? bounds.width) - dx, h = bounds.height
-        // Capsule 6 pt from the sidebar, 50 pt photo 6 pt inside it, text
-        // 10 pt after it, time 8 pt from the capsule's right edge.
-        let left: CGFloat = 12 - dx, right: CGFloat = 14
-        avatar.frame = NSRect(x: left, y: (h - 50) / 2, width: 50, height: 50)
+        // Telegram's proportions (owner's screenshots): 70 pt rows, the
+        // 50 pt photo 10 pt from the list and 10 from the top, text 10 pt
+        // after it, time and badges 10 pt from the right edge.
+        let left: CGFloat = 10 - dx, right: CGFloat = 10
+        avatar.frame = NSRect(x: left, y: h - 10 - 50, width: 50, height: 50)
         let textX = left + 50 + 10
-        // Name and time on top, two lines of preview under them.
-        let topY = h - 13 - 17
-        // Measured from the text itself, with room to spare: the name gives
-        // way, never the time.
-        // The label's own fitting width (it adds its inner margins): the
-        // text alone left "17:4" cut at times.
+        // Name and time centred 17.5 pt from the top.
+        let nameMid = h - 17.5
         let timeWidth = ceil(time.fittingSize.width) + 2
-        time.frame = NSRect(x: w - right - timeWidth, y: topY, width: timeWidth, height: 16)
-        title.frame = NSRect(x: textX, y: topY - 1, width: max(0, w - right - timeWidth - 4 - textX), height: 18)
+        time.frame = NSRect(x: w - right - timeWidth, y: nameMid - 8, width: timeWidth, height: 16)
+        // The muted bell right after the name, as in Telegram.
+        let nameRoom = max(0, w - right - timeWidth - 4 - textX - (muted.isHidden ? 0 : 15))
+        let nameWidth = min(ceil(title.fittingSize.width), nameRoom)
+        title.frame = NSRect(x: textX, y: nameMid - 9, width: nameWidth, height: 18)
+        if !muted.isHidden {
+            muted.frame = NSRect(x: textX + nameWidth + 3, y: nameMid - 7, width: 11, height: 14)
+        }
 
+        // Two lines of preview, 16 pt each, the first centred 18.5 pt
+        // under the name; badge and pin at the right of the second line.
+        let previewTop = nameMid - 18.5 + 8
+        let bottomY = previewTop - 32
         var trailing = w - right
-        let bottomY = topY - 34
         if !badge.isHidden {
             let size = badge.fittingSize
             trailing -= size.width
-            badge.frame = NSRect(x: trailing, y: bottomY + 17, width: size.width, height: size.height)
+            badge.frame = NSRect(x: trailing, y: bottomY + (16 - size.height) / 2, width: size.width, height: size.height)
             trailing -= 4
         }
-        for icon in [pin, muted] where !icon.isHidden {
-            trailing -= 11
-            icon.frame = NSRect(x: trailing, y: bottomY + 18, width: 11, height: 14)
+        if !pin.isHidden {
+            trailing -= 14
+            pin.frame = NSRect(x: trailing, y: bottomY + 1, width: 14, height: 14)
             trailing -= 3
         }
-        preview.frame = NSRect(x: textX, y: bottomY, width: max(0, trailing - textX - 2), height: 34)
+        preview.frame = NSRect(x: textX, y: bottomY, width: max(0, trailing - textX - 2), height: 33)
     }
 }
 
