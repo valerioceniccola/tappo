@@ -51,7 +51,12 @@ final class AppModel {
         didSet { reloadChats() }
     }
     var syncProgress: UInt32?
-    var replyingTo: ChatMessage?
+    var replyingTo: ChatMessage? {
+        didSet {
+            // No reply in a group where we may not write.
+            if let m = replyingTo, !canSend(in: m.chatId) { replyingTo = nil }
+        }
+    }
     /// Our message being edited in the composer.
     var editing: ChatMessage?
     /// A message waiting for "Elimina per tutti / per me".
@@ -327,6 +332,23 @@ final class AppModel {
         }
     }
 
+    /// Whether we may write in this chat: not in a group where only admins
+    /// write (and we are not one), nor in one we left. Unknown means yes.
+    func canSend(in chatId: String) -> Bool {
+        let chat = chats.first(where: { $0.id == chatId }) ?? (selectedChatId == chatId ? selectedChat : nil)
+        switch chat?.sendRule ?? .unknown {
+        case .adminsOnly, .notMember: return false
+        default: return true
+        }
+    }
+
+    /// Asks the group's metadata whether we may write there (the answer
+    /// comes back through the chat list).
+    func refreshSendRule(_ chatId: String) {
+        guard chatId.hasSuffix("@g.us"), let core else { return }
+        DispatchQueue.global(qos: .utility).async { core.refreshSendRule(chatId: chatId) }
+    }
+
     var selectedChat: ChatSummary? {
         guard let id = selectedChatId else { return nil }
         if let chat = chats.first(where: { $0.id == id }) { return chat }
@@ -368,6 +390,7 @@ final class AppModel {
     }
 
     func send(_ text: String, in chatId: String, mentions: [String] = []) {
+        guard canSend(in: chatId) else { return }
         stopTyping()
         let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
         do {
@@ -397,6 +420,7 @@ final class AppModel {
 
     /// Sends files in order; the caption goes with the first one, as in WhatsApp.
     func send(files: [URL], caption: String, in chatId: String) {
+        guard canSend(in: chatId) else { return }
         let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
         replyingTo = nil
         let core = core
@@ -419,6 +443,7 @@ final class AppModel {
 
     /// A GIF from the "@gif" panel, sent as WhatsApp sends GIFs.
     func send(gif: Giphy.Gif, in chatId: String) {
+        guard canSend(in: chatId) else { return }
         let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
         replyingTo = nil
         let core = core
@@ -436,6 +461,7 @@ final class AppModel {
     }
 
     func send(voice: VoiceRecorder.Recording, in chatId: String) {
+        guard canSend(in: chatId) else { return }
         let reply = replyingTo?.chatId == chatId ? replyingTo?.id : nil
         replyingTo = nil
         let media = OutgoingMedia(
@@ -459,6 +485,7 @@ final class AppModel {
     }
 
     func forward(_ message: ChatMessage, to chats: [String]) {
+        let chats = chats.filter { canSend(in: $0) }
         guard !chats.isEmpty else { return }
         let core = core
         DispatchQueue.global(qos: .userInitiated).async {

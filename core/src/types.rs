@@ -22,6 +22,44 @@ pub struct ChatSummary {
     pub is_announcement: bool,
     /// A message still unread tags us.
     pub mentioned: bool,
+    /// Whether we may write here (groups; `Unknown` until their metadata).
+    pub send_rule: SendRule,
+}
+
+/// Who may write in a group, as far as we are concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, uniffi::Enum)]
+#[repr(i64)]
+pub enum SendRule {
+    /// Not known yet (or not a group): the composer shows.
+    #[default]
+    Unknown = 0,
+    Allowed = 1,
+    /// Announcement mode, and we are not an admin.
+    AdminsOnly = 2,
+    /// We left or were removed.
+    NotMember = 3,
+}
+
+impl SendRule {
+    pub fn from_i64(v: i64) -> Self {
+        match v {
+            1 => Self::Allowed,
+            2 => Self::AdminsOnly,
+            3 => Self::NotMember,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// From the group's metadata: are we in it, an admin, may only admins write.
+    pub fn from_metadata(member: bool, admin: bool, announcement: bool) -> Self {
+        if !member {
+            Self::NotMember
+        } else if announcement && !admin {
+            Self::AdminsOnly
+        } else {
+            Self::Allowed
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]

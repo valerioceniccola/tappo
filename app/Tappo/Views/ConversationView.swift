@@ -252,6 +252,15 @@ struct ConversationView: View {
         .onDisappear { model.replyingTo = nil }
     }
 
+    /// Why we may not write here, or nil when we may (or do not know yet).
+    private var blockedReason: String? {
+        switch model.selectedChat?.sendRule ?? .unknown {
+        case .adminsOnly: return "Solo gli amministratori possono inviare messaggi"
+        case .notMember: return "Non fai più parte di questo gruppo"
+        default: return nil
+        }
+    }
+
     private var stack: some View {
         let chat = model.selectedChat
         return         ZStack(alignment: .bottom) {
@@ -369,28 +378,46 @@ struct ConversationView: View {
                 unseen += 1
             }
 
-            ComposerView(draft: $draftBox.text, mentions: $draftBox.mentions, attachments: $attachments, focused: $composerFocused,
-                         onVoice: { model.send(voice: $0, in: chatId) }) {
-                let draft = draftBox.text
-                if let editing = model.editing {
-                    model.edit(editing, to: draft)
-                } else if !attachments.isEmpty {
-                    model.send(files: attachments, caption: draft, in: chatId)
-                    attachments = []
+            Group {
+                if let reason = blockedReason {
+                    // Where the bar was: one glass line saying why, nothing to send with.
+                    Text(reason)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: ComposerView.barHeight)
+                        .modifier(GlassLine())
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
                 } else {
-                    let out = draftBox.outgoing()
-                    model.send(out.text, in: chatId, mentions: out.jids)
+                ComposerView(draft: $draftBox.text, mentions: $draftBox.mentions, attachments: $attachments, focused: $composerFocused,
+                             onVoice: { model.send(voice: $0, in: chatId) }) {
+                    let draft = draftBox.text
+                    if let editing = model.editing {
+                        model.edit(editing, to: draft)
+                    } else if !attachments.isEmpty {
+                        model.send(files: attachments, caption: draft, in: chatId)
+                        attachments = []
+                    } else {
+                        let out = draftBox.outgoing()
+                        model.send(out.text, in: chatId, mentions: out.jids)
+                    }
+                    draftBox.text = ""
+                    draftBox.mentions = []
                 }
-                draftBox.text = ""
-                draftBox.mentions = []
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+            // Ask, each time the group opens, whether we may write there.
+            .task(id: chatId) { model.refreshSendRule(chatId) }
         }
     }
 
     private func withEditing(_ content: some View) -> some View {
         content
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard blockedReason == nil else { return false }
             for provider in providers {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url, url.isFileURL else { return }
@@ -1446,6 +1473,19 @@ private struct ProfileLabel: View {
 }
 
 /// A round glass button of the composer.
+/// The line that takes the composer's place where we may not write.
+private struct GlassLine: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: ComposerView.barHeight / 2, style: .continuous)
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background(shape.fill(.regularMaterial))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.12)))
+        }
+    }
+}
+
 private struct GlassCircle: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {

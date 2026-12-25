@@ -119,7 +119,8 @@ struct ForwardSheet: View {
 
     private var results: [ChatSummary] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let all = model.chats
+        // Not the groups where we may not write.
+        let all = model.chats.filter { model.canSend(in: $0.id) }
         guard !q.isEmpty else { return all }
         return all.filter { $0.title.localizedCaseInsensitiveContains(q) }
     }

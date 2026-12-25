@@ -8,7 +8,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::types::{PinnedMessage, ReactionInfo, ChatMessage, ChatSummary, MessageKind, MessageStatus, StarredMessage};
+use crate::types::{PinnedMessage, ReactionInfo, ChatMessage, ChatSummary, MessageKind, MessageStatus, SendRule, StarredMessage};
 
 const SCHEMA_VERSION: i64 = 1;
 
@@ -270,7 +270,23 @@ impl Store {
         if !has_mentioned {
             conn.execute_batch("ALTER TABLE chats ADD COLUMN mentioned INTEGER NOT NULL DEFAULT 0;")?;
         }
+        // Whether we may write in a group (SendRule), from its metadata.
+        let has_send_rule: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('chats') WHERE name = 'send_rule'")?
+            .exists([])?;
+        if !has_send_rule {
+            conn.execute_batch("ALTER TABLE chats ADD COLUMN send_rule INTEGER NOT NULL DEFAULT 0;")?;
+        }
         Ok(Self { conn })
+    }
+
+    /// Whether we may write in this group; true when it changed.
+    pub fn set_send_rule(&self, chat_id: &str, rule: SendRule) -> rusqlite::Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE chats SET send_rule = ?2 WHERE id = ?1 AND send_rule != ?2",
+            params![chat_id, rule as i64],
+        )?;
+        Ok(n > 0)
     }
 
     /// A message still unread tags us.
@@ -898,7 +914,7 @@ impl Store {
             "SELECT id, name, is_group, last_ts, last_preview, last_from_me, unread, pinned,
                     muted_until, archived, last_status, hidden, parent_id, sub_kind,
                     (SELECT NULLIF(p.title, '') FROM chats p WHERE p.id = parent_id) AS community,
-                    mentioned
+                    mentioned, send_rule
              FROM (SELECT c.*,
                           CASE WHEN c.is_group THEN COALESCE(NULLIF(c.title, ''), {name})
                           -- One-to-one: the address-book name wins; a title that is
@@ -925,8 +941,10 @@ impl Store {
         // The announcement group goes by its community's name, as in WhatsApp.
         let title = if is_announcement { community_title.clone().or(title) } else { title };
         let mentioned = r.get::<_, i64>(15).unwrap_or(0) > 0;
+        let send_rule = SendRule::from_i64(r.get::<_, i64>(16).unwrap_or(0));
         Ok(ChatSummary {
             mentioned,
+            send_rule,
             community_id,
             community_title,
             is_announcement,
@@ -1453,6 +1471,27 @@ mod tests {
         let m = &s.messages("g@g.us", None, 10).unwrap()[0];
         assert_eq!(m.reply_sender_name.as_deref(), Some("Christian"));
         assert!(!m.reply_from_me);
+    }
+
+    #[test]
+    fn send_rule_follows_group_metadata() {
+        let s = Store::open_in_memory().unwrap();
+        let g = "123@g.us";
+        s.upsert_chat(&ChatMeta { id: g.into(), title: Some("Gruppo".into()), is_group: true, ..Default::default() }).unwrap();
+        s.insert_message(&NewMessage { chat_id: g.into(), id: "A".into(), sender_id: "1@s.whatsapp.net".into(),
+                                       timestamp: 10, text: Some("ciao".into()), ..Default::default() }, false).unwrap();
+        // Unknown until the metadata answers: the composer stays.
+        assert_eq!(s.chat(g, 0).unwrap().unwrap().send_rule, SendRule::Unknown);
+        assert_eq!(SendRule::from_metadata(true, false, true), SendRule::AdminsOnly);
+        assert_eq!(SendRule::from_metadata(true, true, true), SendRule::Allowed);
+        assert_eq!(SendRule::from_metadata(true, false, false), SendRule::Allowed);
+        assert_eq!(SendRule::from_metadata(false, false, false), SendRule::NotMember);
+        assert!(s.set_send_rule(g, SendRule::AdminsOnly).unwrap());
+        // The same again changes nothing, so the app is not told twice.
+        assert!(!s.set_send_rule(g, SendRule::AdminsOnly).unwrap());
+        assert_eq!(s.chat(g, 0).unwrap().unwrap().send_rule, SendRule::AdminsOnly);
+        assert!(s.set_send_rule(g, SendRule::Allowed).unwrap());
+        assert_eq!(s.chats(false, None, 0).unwrap()[0].send_rule, SendRule::Allowed);
     }
 
     #[test]

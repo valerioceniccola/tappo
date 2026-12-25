@@ -353,6 +353,15 @@ impl TappoCore {
     /// Asks the phone for older messages of a chat (before the oldest one
     /// stored here, or the latest ones if there are none). They arrive later
     /// as a history sync and show up through `on_messages_changed`.
+    /// Checks whether we may write in a group (its metadata: announcement
+    /// mode, our role, membership), e.g. when the chat opens. Blocking: call
+    /// it off the main thread. The answer arrives as `on_chats_changed`.
+    pub fn refresh_send_rule(&self, chat_id: String) {
+        let Some(client) = self.inner.client.lock().unwrap().clone() else { return };
+        let inner = self.inner.clone();
+        self.rt.block_on(async move { inner.refresh_send_rule(client, &chat_id).await });
+    }
+
     pub fn request_history(&self, chat_id: String, count: i32) -> Result<(), CoreError> {
         let jid: Jid = chat_id.parse().map_err(|_| CoreError::InvalidChat(chat_id.clone()))?;
         let client = self.inner.client.lock().unwrap().clone().ok_or(CoreError::NotConnected)?;
@@ -1304,6 +1313,44 @@ impl Inner {
         self.notify_chat(chat_id);
     }
 
+    /// Asks the group's metadata whether we may write there, keeps it and
+    /// tells the app when it changed. A refused query (we are out of the
+    /// group) means not a member; any other failure leaves it as it was.
+    async fn refresh_send_rule(&self, client: Arc<Client>, chat_id: &str) {
+        let Ok(jid) = chat_id.parse::<Jid>() else { return };
+        if !chat_id.ends_with("@g.us") { return }
+        let rule = match client.groups().fetch_metadata(&jid).await {
+            Ok(meta) => {
+                let own: Vec<String> = [client.pn(), client.lid()]
+                    .into_iter()
+                    .flatten()
+                    .map(|j| j.to_non_ad_string())
+                    .collect();
+                let me = meta.participants.iter().find(|p| {
+                    [Some(&p.jid), p.phone_number.as_ref(), p.lid.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .any(|j| own.contains(&j.to_non_ad_string()))
+                });
+                SendRule::from_metadata(me.is_some(), me.is_some_and(|p| p.is_admin()), meta.is_announcement)
+            }
+            Err(e) => {
+                let text = e.to_string().to_lowercase();
+                // "code=403": we are not in it; "code=404": the group is gone.
+                if ["code=403", "code=404", "forbidden", "not-authorized", "item-not-found"].iter().any(|k| text.contains(k)) {
+                    SendRule::NotMember
+                } else {
+                    log(&format!("group metadata unavailable: {text}"));
+                    return;
+                }
+            }
+        };
+        let changed = self.store.lock().unwrap().set_send_rule(chat_id, rule).unwrap_or(false);
+        if changed {
+            self.listener.on_chats_changed();
+        }
+    }
+
     fn notify_chat(&self, chat_id: &str) {
         self.listener.on_messages_changed(chat_id.to_string());
         self.listener.on_chats_changed();
@@ -1395,7 +1442,36 @@ impl Inner {
                 };
                 self.listener.on_chat_activity(chat_id, name, activity);
             }
-            Event::GroupUpdate(u) => self.on_group_update(u),
+            Event::GroupUpdate(u) => {
+                self.on_group_update(u);
+                // Who may write can have changed: announcement mode, our
+                // role, or we were added or removed.
+                use whatsapp_rust::wacore::stanza::groups::GroupNotificationAction as A;
+                let own: Vec<String> = [client.pn(), client.lid()]
+                    .into_iter()
+                    .flatten()
+                    .map(|j| j.to_non_ad_string())
+                    .collect();
+                // Only changes about us: not one query per member who joins.
+                let about_me = |list: &Vec<whatsapp_rust::wacore::stanza::groups::GroupParticipantInfo>| {
+                    list.iter().any(|p| {
+                        [Some(&p.jid), p.phone_number.as_ref()]
+                            .into_iter()
+                            .flatten()
+                            .any(|j| own.contains(&j.to_non_ad_string()))
+                    })
+                };
+                let relevant = match &*u.action {
+                    A::Announce | A::NotAnnounce => true,
+                    A::Add { participants, .. } | A::Remove { participants, .. }
+                    | A::Promote { participants, .. } | A::Demote { participants, .. } => about_me(participants),
+                    _ => false,
+                };
+                if relevant {
+                    let chat_id = u.group_jid.to_non_ad_string();
+                    self.refresh_send_rule(client.clone(), &chat_id).await;
+                }
+            }
             Event::StarUpdate(s) => {
                 let chat_id = {
                     let store = self.store.lock().unwrap();
