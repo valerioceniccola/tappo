@@ -1076,6 +1076,16 @@ struct ComposerView: View {
                     .padding(.trailing, 40)
                     .padding(.vertical, 10)
                     .frame(minHeight: Self.barHeight)
+                    // The whole capsule, padding included, starts typing: a
+                    // click there puts the caret at the nearest point.
+                    // Behind the text field, so clicks on the text itself
+                    // stay the field's own (selecting, placing the caret).
+                    .background {
+                        Color.clear
+                            .contentShape(RoundedRectangle(cornerRadius: Self.barHeight / 2, style: .continuous))
+                            .onTapGesture { focusAtClick() }
+                    }
+                    .modifier(TextPointer())
                     .overlay(alignment: .bottomTrailing) {
                         Button { emojiShown = true } label: {
                             Image(systemName: "face.smiling")
@@ -1085,6 +1095,7 @@ struct ComposerView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .modifier(ArrowPointer())
                         .padding(.trailing, 4)
                         .help("Emoji")
                         .accessibilityLabel("Emoji")
@@ -1158,6 +1169,21 @@ struct ComposerView: View {
             }
         }
         // No band: the glass floats over the chat, which runs on under it.
+    }
+
+    /// Focus from a click on the field's padding: the caret where the click
+    /// was (nearest character), never the whole text selected.
+    private func focusAtClick() {
+        let screen = NSEvent.mouseLocation
+        focused.wrappedValue = true
+        DispatchQueue.main.async {
+            guard let window = NSApp.keyWindow, let editor = window.firstResponder as? NSTextView else { return }
+            let inWindow = window.convertPoint(fromScreen: screen)
+            let point = editor.convert(inWindow, from: nil)
+            let index = editor.characterIndexForInsertion(at: point)
+            let length = (editor.string as NSString).length
+            editor.setSelectedRange(NSRange(location: min(max(index, 0), length), length: 0))
+        }
     }
 
     /// The bar's buttons and the field's one-line height.
@@ -1473,6 +1499,24 @@ private struct ProfileLabel: View {
 }
 
 /// A round glass button of the composer.
+/// The plain arrow over a button inside the field.
+private struct ArrowPointer: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) { content.pointerStyle(.default) } else { content }
+    }
+}
+
+/// The I-beam over the whole field, as over its text.
+private struct TextPointer: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.pointerStyle(.horizontalText)
+        } else {
+            content.onHover { inside in inside ? NSCursor.iBeam.push() : NSCursor.pop() }
+        }
+    }
+}
+
 /// The line that takes the composer's place where we may not write.
 private struct GlassLine: ViewModifier {
     func body(content: Content) -> some View {

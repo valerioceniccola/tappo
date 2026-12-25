@@ -240,6 +240,9 @@ final class ChatTable: NSTableView {
         ChatTable.browsingByKeys = false
         window?.makeFirstResponder(self)
         onPick(row)
+        // A click opens the chat ready to write: the composer takes the
+        // keyboard back from the list (also for the chat already open).
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .typeIntoComposer, object: nil) }
     }
 
     override func keyDown(with event: NSEvent) {
