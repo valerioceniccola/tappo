@@ -1418,6 +1418,13 @@ impl Inner {
                     self.on_message(m);
                 }
             }
+            Event::UndecryptableMessage(u) => {
+                // Its copy, sent again, will carry the arrival time: keep
+                // the real one for it.
+                let ts = u.info.timestamp.as_secs();
+                log(&format!("undecryptable message, sent at {ts}"));
+                let _ = self.store.lock().unwrap().remember_original_time(&u.info.id, ts);
+            }
             Event::Receipt(r) => self.on_receipt(r),
             Event::ChatPresence(p) => {
                 use whatsapp_rust::types::presence::ChatActivity;

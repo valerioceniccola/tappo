@@ -211,6 +211,12 @@ impl Store {
                  pinned_at INTEGER NOT NULL,
                  expires_at INTEGER NOT NULL,   -- 0: until unpinned
                  PRIMARY KEY (chat_id, message_id)
+             ) WITHOUT ROWID;
+             -- When a message was really sent, for one that could not be read
+             -- at first: the copy sent again later carries the arrival time.
+             CREATE TABLE IF NOT EXISTS original_times (
+                 id TEXT PRIMARY KEY,
+                 ts INTEGER NOT NULL
              ) WITHOUT ROWID;",
         )?;
         // Added after the first schema: community parent groups, which have
@@ -497,8 +503,32 @@ impl Store {
         Ok(())
     }
 
+    /// Remembers when a message was sent, from its first, unreadable copy.
+    pub fn remember_original_time(&self, id: &str, ts: i64) -> rusqlite::Result<()> {
+        if ts <= 0 { return Ok(()); }
+        self.conn.execute(
+            "INSERT INTO original_times (id, ts) VALUES (?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET ts = MIN(ts, excluded.ts)",
+            params![id, ts],
+        )?;
+        Ok(())
+    }
+
     /// Stores a message. Returns false when it was already there.
     pub fn insert_message(&self, m: &NewMessage, count_unread: bool) -> rusqlite::Result<bool> {
+        // Sent again after a failed first copy: the time it was really sent,
+        // not the time the new copy arrived, so it sits where it belongs.
+        let original: Option<i64> = self.conn
+            .query_row("DELETE FROM original_times WHERE id = ?1 RETURNING ts", params![m.id], |r| r.get(0))
+            .optional()?;
+        let fixed;
+        let m = match original {
+            Some(ts) if ts < m.timestamp => {
+                fixed = NewMessage { timestamp: ts, ..m.clone() };
+                &fixed
+            }
+            _ => m,
+        };
         self.upsert_chat(&ChatMeta {
             id: m.chat_id.clone(),
             is_group: m.chat_id.ends_with("@g.us"),
@@ -1471,6 +1501,26 @@ mod tests {
         let m = &s.messages("g@g.us", None, 10).unwrap()[0];
         assert_eq!(m.reply_sender_name.as_deref(), Some("Christian"));
         assert!(!m.reply_from_me);
+    }
+
+    #[test]
+    fn late_copy_keeps_the_original_time() {
+        let s = Store::open_in_memory().unwrap();
+        let c = "39333@s.whatsapp.net";
+        s.insert_message(&msg(c, "A", 1000, false, "prima"), true).unwrap();
+        s.insert_message(&msg(c, "B", 1100, true, "risposta"), true).unwrap();
+        // "C" could not be read when it came at 900; its copy arrives at 5000.
+        s.remember_original_time("C", 900).unwrap();
+        s.insert_message(&msg(c, "C", 5000, false, "domanda"), true).unwrap();
+        let ids: Vec<_> = s.messages(c, None, 10).unwrap().into_iter().map(|m| (m.id, m.timestamp)).collect();
+        assert_eq!(ids, vec![("C".into(), 900), ("A".into(), 1000), ("B".into(), 1100)]);
+        // Used once: a later message with the same id keeps its own time.
+        s.insert_message(&msg("altro@s.whatsapp.net", "C", 6000, false, "x"), true).unwrap();
+        assert_eq!(s.messages("altro@s.whatsapp.net", None, 10).unwrap()[0].timestamp, 6000);
+        // A first copy later than the arrival changes nothing.
+        s.remember_original_time("D", 9000).unwrap();
+        s.insert_message(&msg(c, "D", 7000, false, "y"), true).unwrap();
+        assert_eq!(s.messages(c, None, 10).unwrap().last().unwrap().timestamp, 7000);
     }
 
     #[test]
